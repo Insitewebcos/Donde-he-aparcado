@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema base de la Activity (Compose pinta el resto con Material3). -->
+    <style name="Theme.DondeAparque" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@color/azul_medio</item>
+    </style>
+
+    <color name="azul_medio">#0E8099</color>
+    <color name="ic_launcher_background">#0C6E8C</color>
+</resources>

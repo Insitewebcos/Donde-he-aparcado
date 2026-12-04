@@ -1,0 +1,190 @@
+FROM python:3.12-slim
+
+# Despliegue Coolify sin git: app.py va incrustado en base64, troceado
+# en líneas cortas para que el pegado en el editor no lo corrompa.
+# El original editable vive en app.py (misma carpeta).
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app /data
+
+WORKDIR /app
+RUN echo 'IiIiQmFja2VuZCBkZSBncnVwb3MgcGFyYSBsYSBhcHAgQW5kcm9pZCDCq0TDs25kZSBhcGFycXXDqcK7LgoKQVBJIG3DrW5pbWEs' > /tmp/app.py.b64 \
+ && echo 'IHNpbiBkZXBlbmRlbmNpYXMgKHNvbG8gc3RkbGliIGRlIFB5dGhvbikgKyBTUUxpdGUuClNpbiBjdWVudGFzIG5pIHJlZ2lzdHJv' >> /tmp/app.py.b64 \
+ && echo 'OiBlbCBjw7NkaWdvIGRlIGdydXBvICg2IGNhcmFjdGVyZXMpIGVzIGxhIMO6bmljYSBjbGF2ZS4KU29sbyBzZSBndWFyZGEgZWwg' >> /tmp/app.py.b64 \
+ && echo 'bm9tYnJlIHZpc2libGUgcXVlIGVsIHVzdWFyaW8gZXNjcmliZSBhbCBhcGFyY2FyLgoKQ29udHJhdG86CiAgUE9TVCAvYXBpL2dy' >> /tmp/app.py.b64 \
+ && echo 'b3VwcyAgICAgICAgICAgICAgICAgICAgIC0+IHsiY29kZSI6ICJBQkMxMjMifQogIEdFVCAgL2FwaS9ncm91cHMve2NvZGV9ICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAtPiB7ImV4aXN0cyI6IHRydWV9IG8gNDA0CiAgUE9TVCAvYXBpL2dyb3Vwcy97Y29kZX0vc3BvdHMgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'IC0+IDIwMSBjb24gZWwgc3BvdCBndWFyZGFkbwogIEdFVCAgL2FwaS9ncm91cHMve2NvZGV9L3Nwb3RzICAgICAgICAtPiB7InNw' >> /tmp/app.py.b64 \
+ && echo 'b3RzIjogWy4uLl19IG3DoXMgcmVjaWVudGUgcHJpbWVybwogIFBPU1QgL2FwaS9ncm91cHMve2NvZGV9L3Nwb3RzL3tpZH0vcGhv' >> /tmp/app.py.b64 \
+ && echo 'dG8gLT4gMjAxIHsicGhvdG8iOiB0cnVlfSAoYnl0ZXMgSlBFRykKICBHRVQgIC9hcGkvZ3JvdXBzL3tjb2RlfS9zcG90cy97aWR9' >> /tmp/app.py.b64 \
+ && echo 'L3Bob3RvIC0+IGxhIGZvdG8gSlBFRywgbyA0MDQgc2kgbm8gaGF5CiAgR0VUICAvaGVhbHRoICAgICAgICAgICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgIC0+IHsic3RhdHVzIjogIm9rIn0KCiAgTGEgZm90byBlcyBvcGNpb25hbCBwb3Igc3BvdC4gRW4gbGEgbGlzdGEsIHVuIHNw' >> /tmp/app.py.b64 \
+ && echo 'b3QgY29uIGZvdG8gdHJhZQogICJwaG90b191cmwiOiAiL2FwaS9ncm91cHMve2NvZGV9L3Nwb3RzL3tpZH0vcGhvdG8iOyBzaW4g' >> /tmp/app.py.b64 \
+ && echo 'Zm90byBlc2UgY2FtcG8KICBubyBhcGFyZWNlIChsb3MgY2xpZW50ZXMgYW50aWd1b3MgbG8gaWdub3JhbikuIExhcyBmb3RvcyBz' >> /tmp/app.py.b64 \
+ && echo 'ZSBndWFyZGFuCiAgY29tbyBmaWNoZXJvcyBlbiBQSE9UT1NfRElSIChkZW50cm8gZGVsIHZvbHVtZW4gcGVyc2lzdGVudGUpLgoK' >> /tmp/app.py.b64 \
+ && echo 'VmFyaWFibGVzIGRlIGVudG9ybm86CiAgUE9SVCAgICAgICBwdWVydG8gZGUgZXNjdWNoYSAocG9yIGRlZmVjdG8gODAwMCkKICBE' >> /tmp/app.py.b64 \
+ && echo 'Ql9QQVRIICAgIHJ1dGEgZGVsIFNRTGl0ZSAocG9yIGRlZmVjdG8gL2RhdGEvZG9uZGVhcGFycXVlLmRiKQogIFBIT1RPU19ESVIg' >> /tmp/app.py.b64 \
+ && echo 'Y2FycGV0YSBkZSBsYXMgZm90b3MgKHBvciBkZWZlY3RvIC9kYXRhL3Bob3RvcykKIiIiCgppbXBvcnQganNvbgppbXBvcnQgb3MK' >> /tmp/app.py.b64 \
+ && echo 'aW1wb3J0IHJlCmltcG9ydCBzZWNyZXRzCmltcG9ydCBzcWxpdGUzCmltcG9ydCB0aHJlYWRpbmcKZnJvbSBodHRwLnNlcnZlciBp' >> /tmp/app.py.b64 \
+ && echo 'bXBvcnQgQmFzZUhUVFBSZXF1ZXN0SGFuZGxlciwgVGhyZWFkaW5nSFRUUFNlcnZlcgpmcm9tIHVybGxpYi5wYXJzZSBpbXBvcnQg' >> /tmp/app.py.b64 \
+ && echo 'dXJscGFyc2UKClBPUlQgPSBpbnQob3MuZW52aXJvbi5nZXQoIlBPUlQiLCAiODAwMCIpKQpEQl9QQVRIID0gb3MuZW52aXJvbi5n' >> /tmp/app.py.b64 \
+ && echo 'ZXQoIkRCX1BBVEgiLCAiL2RhdGEvZG9uZGVhcGFycXVlLmRiIikKUEhPVE9TX0RJUiA9IG9zLmVudmlyb24uZ2V0KCJQSE9UT1Nf' >> /tmp/app.py.b64 \
+ && echo 'RElSIiwgIi9kYXRhL3Bob3RvcyIpCgojIFNpbiBjYXJhY3RlcmVzIHF1ZSBzZSBjb25mdW5kYW46IHNpbiAwL08sIDEvSS9sLgpD' >> /tmp/app.py.b64 \
+ && echo 'T0RFX0FMUEhBQkVUID0gIkFCQ0RFRkdISktMTU5QUVJTVFVWV1hZWjIzNDU2Nzg5IgpDT0RFX0xFTiA9IDYKQ09ERV9SRSA9IHJl' >> /tmp/app.py.b64 \
+ && echo 'LmNvbXBpbGUociJeW0EtSEotTlAtWjItOV17Nn0kIikKCk1BWF9CT0RZX0JZVEVTID0gNjQgKiAxMDI0Ck1BWF9QSE9UT19CWVRF' >> /tmp/app.py.b64 \
+ && echo 'UyA9IDUgKiAxMDI0ICogMTAyNApKUEVHX01BR0lDID0gYiJceGZmXHhkOFx4ZmYiCgpfZGJfbG9jayA9IHRocmVhZGluZy5Mb2Nr' >> /tmp/app.py.b64 \
+ && echo 'KCkKCgpkZWYgZ2V0X2RiKCk6CiAgICBkaXJlY3RvcnkgPSBvcy5wYXRoLmRpcm5hbWUoREJfUEFUSCkKICAgIGlmIGRpcmVjdG9y' >> /tmp/app.py.b64 \
+ && echo 'eToKICAgICAgICBvcy5tYWtlZGlycyhkaXJlY3RvcnksIGV4aXN0X29rPVRydWUpCiAgICBjb25uID0gc3FsaXRlMy5jb25uZWN0' >> /tmp/app.py.b64 \
+ && echo 'KERCX1BBVEgsIGNoZWNrX3NhbWVfdGhyZWFkPUZhbHNlKQogICAgY29ubi5yb3dfZmFjdG9yeSA9IHNxbGl0ZTMuUm93CiAgICBj' >> /tmp/app.py.b64 \
+ && echo 'b25uLmV4ZWN1dGUoIlBSQUdNQSBqb3VybmFsX21vZGU9V0FMIikKICAgIGNvbm4uZXhlY3V0ZSgiUFJBR01BIGZvcmVpZ25fa2V5' >> /tmp/app.py.b64 \
+ && echo 'cz1PTiIpCiAgICBjb25uLmV4ZWN1dGUoCiAgICAgICAgIiIiQ1JFQVRFIFRBQkxFIElGIE5PVCBFWElTVFMgZ3JvdXBzICgKICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgY29kZSBURVhUIFBSSU1BUlkgS0VZLAogICAgICAgICAgICAgICBjcmVhdGVkX2F0IFRFWFQgTk9UIE5VTEwg' >> /tmp/app.py.b64 \
+ && echo 'REVGQVVMVCAoc3RyZnRpbWUoJyVZLSVtLSVkVCVIOiVNOiVTWicsICdub3cnKSkKICAgICAgICAgICApIiIiCiAgICApCiAgICBj' >> /tmp/app.py.b64 \
+ && echo 'b25uLmV4ZWN1dGUoCiAgICAgICAgIiIiQ1JFQVRFIFRBQkxFIElGIE5PVCBFWElTVFMgc3BvdHMgKAogICAgICAgICAgICAgICBp' >> /tmp/app.py.b64 \
+ && echo 'ZCBJTlRFR0VSIFBSSU1BUlkgS0VZIEFVVE9JTkNSRU1FTlQsCiAgICAgICAgICAgICAgIGdyb3VwX2NvZGUgVEVYVCBOT1QgTlVM' >> /tmp/app.py.b64 \
+ && echo 'TCBSRUZFUkVOQ0VTIGdyb3Vwcyhjb2RlKSwKICAgICAgICAgICAgICAgbmFtZSBURVhUIE5PVCBOVUxMIERFRkFVTFQgJycsCiAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgIGxhdCBSRUFMIE5PVCBOVUxMLAogICAgICAgICAgICAgICBsbmcgUkVBTCBOT1QgTlVMTCwKICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgdGltZSBURVhUIE5PVCBOVUxMIERFRkFVTFQgJycsCiAgICAgICAgICAgICAgIG5vdGUgVEVYVCBOT1QgTlVMTCBERUZB' >> /tmp/app.py.b64 \
+ && echo 'VUxUICcnLAogICAgICAgICAgICAgICBhZGRyZXNzIFRFWFQgTk9UIE5VTEwgREVGQVVMVCAnJwogICAgICAgICAgICkiIiIKICAg' >> /tmp/app.py.b64 \
+ && echo 'ICkKICAgIGNvbm4uZXhlY3V0ZSgiQ1JFQVRFIElOREVYIElGIE5PVCBFWElTVFMgaWR4X3Nwb3RzX2dyb3VwIE9OIHNwb3RzKGdy' >> /tmp/app.py.b64 \
+ && echo 'b3VwX2NvZGUsIGlkIERFU0MpIikKICAgICMgTWlncmFjacOzbiB2MS40OiBmb3RvIG9wY2lvbmFsIHBvciBzcG90LiBTb2xvIHNp' >> /tmp/app.py.b64 \
+ && echo 'IGxhIGNvbHVtbmEgbm8gZXhpc3RlOgogICAgIyBsYXMgQkQgeWEgY3JlYWRhcyAoY29uIHNwb3RzIHNpbiBmb3RvKSBzaWd1ZW4g' >> /tmp/app.py.b64 \
+ && echo 'ZnVuY2lvbmFuZG8gdGFsIGN1YWwuCiAgICBjb2xzID0gW3JbMV0gZm9yIHIgaW4gY29ubi5leGVjdXRlKCJQUkFHTUEgdGFibGVf' >> /tmp/app.py.b64 \
+ && echo 'aW5mbyhzcG90cykiKS5mZXRjaGFsbCgpXQogICAgaWYgInBob3RvIiBub3QgaW4gY29sczoKICAgICAgICBjb25uLmV4ZWN1dGUo' >> /tmp/app.py.b64 \
+ && echo 'IkFMVEVSIFRBQkxFIHNwb3RzIEFERCBDT0xVTU4gcGhvdG8gVEVYVCBOT1QgTlVMTCBERUZBVUxUICcnIikKICAgIGNvbm4uY29t' >> /tmp/app.py.b64 \
+ && echo 'bWl0KCkKICAgIHJldHVybiBjb25uCgoKREIgPSBnZXRfZGIoKQoKCmRlZiBuZXdfY29kZSgpOgogICAgZm9yIF8gaW4gcmFuZ2Uo' >> /tmp/app.py.b64 \
+ && echo 'MjApOgogICAgICAgIGNvZGUgPSAiIi5qb2luKHNlY3JldHMuY2hvaWNlKENPREVfQUxQSEFCRVQpIGZvciBfIGluIHJhbmdlKENP' >> /tmp/app.py.b64 \
+ && echo 'REVfTEVOKSkKICAgICAgICB3aXRoIF9kYl9sb2NrOgogICAgICAgICAgICBleGlzdHMgPSBEQi5leGVjdXRlKCJTRUxFQ1QgMSBG' >> /tmp/app.py.b64 \
+ && echo 'Uk9NIGdyb3VwcyBXSEVSRSBjb2RlID0gPyIsIChjb2RlLCkpLmZldGNob25lKCkKICAgICAgICBpZiBub3QgZXhpc3RzOgogICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICByZXR1cm4gY29kZQogICAgcmFpc2UgUnVudGltZUVycm9yKCJubyBzZSBwdWRvIGdlbmVyYXIgdW4gY8OzZGlnbyBs' >> /tmp/app.py.b64 \
+ && echo 'aWJyZSIpCgoKZGVmIHNwb3RfdG9fZGljdChyb3cpOgogICAgc3BvdCA9IHsKICAgICAgICAiaWQiOiByb3dbImlkIl0sCiAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgIm5hbWUiOiByb3dbIm5hbWUiXSwKICAgICAgICAibGF0Ijogcm93WyJsYXQiXSwKICAgICAgICAibG5nIjogcm93WyJsbmci' >> /tmp/app.py.b64 \
+ && echo 'XSwKICAgICAgICAidGltZSI6IHJvd1sidGltZSJdLAogICAgICAgICJub3RlIjogcm93WyJub3RlIl0sCiAgICAgICAgImFkZHJl' >> /tmp/app.py.b64 \
+ && echo 'c3MiOiByb3dbImFkZHJlc3MiXSwKICAgIH0KICAgICMgU29sbyBzaSBlbCBzcG90IHRpZW5lIGZvdG86IGxvcyBjbGllbnRlcyBh' >> /tmp/app.py.b64 \
+ && echo 'bnRpZ3VvcyBpZ25vcmFuIGVsIGNhbXBvLgogICAgaWYgcm93WyJwaG90byJdOgogICAgICAgIHNwb3RbInBob3RvX3VybCJdID0g' >> /tmp/app.py.b64 \
+ && echo 'KAogICAgICAgICAgICBmIi9hcGkvZ3JvdXBzL3tyb3dbJ2dyb3VwX2NvZGUnXX0vc3BvdHMve3Jvd1snaWQnXX0vcGhvdG8iCiAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgKQogICAgcmV0dXJuIHNwb3QKCgpkZWYgcGhvdG9fcGF0aChzcG90X2lkKToKICAgIG9zLm1ha2VkaXJzKFBIT1RPU19E' >> /tmp/app.py.b64 \
+ && echo 'SVIsIGV4aXN0X29rPVRydWUpCiAgICByZXR1cm4gb3MucGF0aC5qb2luKFBIT1RPU19ESVIsIGYie3Nwb3RfaWR9LmpwZyIpCgoK' >> /tmp/app.py.b64 \
+ && echo 'Y2xhc3MgSGFuZGxlcihCYXNlSFRUUFJlcXVlc3RIYW5kbGVyKToKICAgIHByb3RvY29sX3ZlcnNpb24gPSAiSFRUUC8xLjEiCgog' >> /tmp/app.py.b64 \
+ && echo 'ICAgIyAtLSB1dGlsaWRhZGVzIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tCiAg' >> /tmp/app.py.b64 \
+ && echo 'ICBkZWYgbG9nX21lc3NhZ2Uoc2VsZiwgKmFyZ3MpOiAgIyBzaW4gbG9ncyBydWlkb3NvcwogICAgICAgIHBhc3MKCiAgICBkZWYg' >> /tmp/app.py.b64 \
+ && echo 'c2VuZF9qc29uKHNlbGYsIHN0YXR1cywgcGF5bG9hZCk6CiAgICAgICAgYm9keSA9IGpzb24uZHVtcHMocGF5bG9hZCwgZW5zdXJl' >> /tmp/app.py.b64 \
+ && echo 'X2FzY2lpPUZhbHNlKS5lbmNvZGUoInV0Zi04IikKICAgICAgICBzZWxmLnNlbmRfcmVzcG9uc2Uoc3RhdHVzKQogICAgICAgIHNl' >> /tmp/app.py.b64 \
+ && echo 'bGYuc2VuZF9oZWFkZXIoIkNvbnRlbnQtVHlwZSIsICJhcHBsaWNhdGlvbi9qc29uOyBjaGFyc2V0PXV0Zi04IikKICAgICAgICBz' >> /tmp/app.py.b64 \
+ && echo 'ZWxmLnNlbmRfaGVhZGVyKCJDb250ZW50LUxlbmd0aCIsIHN0cihsZW4oYm9keSkpKQogICAgICAgIHNlbGYuc2VuZF9oZWFkZXIo' >> /tmp/app.py.b64 \
+ && echo 'IkFjY2Vzcy1Db250cm9sLUFsbG93LU9yaWdpbiIsICIqIikKICAgICAgICBzZWxmLmVuZF9oZWFkZXJzKCkKICAgICAgICBzZWxm' >> /tmp/app.py.b64 \
+ && echo 'LndmaWxlLndyaXRlKGJvZHkpCgogICAgZGVmIHNlbmRfYnl0ZXMoc2VsZiwgc3RhdHVzLCBib2R5LCBjb250ZW50X3R5cGUpOgog' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgIHNlbGYuc2VuZF9yZXNwb25zZShzdGF0dXMpCiAgICAgICAgc2VsZi5zZW5kX2hlYWRlcigiQ29udGVudC1UeXBlIiwg' >> /tmp/app.py.b64 \
+ && echo 'Y29udGVudF90eXBlKQogICAgICAgIHNlbGYuc2VuZF9oZWFkZXIoIkNvbnRlbnQtTGVuZ3RoIiwgc3RyKGxlbihib2R5KSkpCiAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgc2VsZi5zZW5kX2hlYWRlcigiQWNjZXNzLUNvbnRyb2wtQWxsb3ctT3JpZ2luIiwgIioiKQogICAgICAgIHNlbGYuZW5k' >> /tmp/app.py.b64 \
+ && echo 'X2hlYWRlcnMoKQogICAgICAgIHNlbGYud2ZpbGUud3JpdGUoYm9keSkKCiAgICBkZWYgcmVhZF9qc29uKHNlbGYpOgogICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'IGxlbmd0aCA9IGludChzZWxmLmhlYWRlcnMuZ2V0KCJDb250ZW50LUxlbmd0aCIpIG9yIDApCiAgICAgICAgaWYgbGVuZ3RoIDw9' >> /tmp/app.py.b64 \
+ && echo 'IDAgb3IgbGVuZ3RoID4gTUFYX0JPRFlfQllURVM6CiAgICAgICAgICAgIHJldHVybiBOb25lCiAgICAgICAgdHJ5OgogICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICByZXR1cm4ganNvbi5sb2FkcyhzZWxmLnJmaWxlLnJlYWQobGVuZ3RoKS5kZWNvZGUoInV0Zi04IikpCiAgICAgICAgZXhj' >> /tmp/app.py.b64 \
+ && echo 'ZXB0IChWYWx1ZUVycm9yLCBVbmljb2RlRGVjb2RlRXJyb3IpOgogICAgICAgICAgICByZXR1cm4gTm9uZQoKICAgIGRlZiByZWFk' >> /tmp/app.py.b64 \
+ && echo 'X3JhdyhzZWxmLCBtYXhfYnl0ZXMpOgogICAgICAgIGxlbmd0aCA9IGludChzZWxmLmhlYWRlcnMuZ2V0KCJDb250ZW50LUxlbmd0' >> /tmp/app.py.b64 \
+ && echo 'aCIpIG9yIDApCiAgICAgICAgaWYgbGVuZ3RoIDw9IDAgb3IgbGVuZ3RoID4gbWF4X2J5dGVzOgogICAgICAgICAgICByZXR1cm4g' >> /tmp/app.py.b64 \
+ && echo 'Tm9uZQogICAgICAgIHRyeToKICAgICAgICAgICAgcmV0dXJuIHNlbGYucmZpbGUucmVhZChsZW5ndGgpCiAgICAgICAgZXhjZXB0' >> /tmp/app.py.b64 \
+ && echo 'IChPU0Vycm9yLCBWYWx1ZUVycm9yKToKICAgICAgICAgICAgcmV0dXJuIE5vbmUKCiAgICBkZWYgZ3JvdXBfZXhpc3RzKHNlbGYs' >> /tmp/app.py.b64 \
+ && echo 'IGNvZGUpOgogICAgICAgIHdpdGggX2RiX2xvY2s6CiAgICAgICAgICAgIHJldHVybiBEQi5leGVjdXRlKCJTRUxFQ1QgMSBGUk9N' >> /tmp/app.py.b64 \
+ && echo 'IGdyb3VwcyBXSEVSRSBjb2RlID0gPyIsIChjb2RlLCkpLmZldGNob25lKCkgaXMgbm90IE5vbmUKCiAgICAjIC0tIHJ1dGFzIC0t' >> /tmp/app.py.b64 \
+ && echo 'LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0KICAgIGRlZiBkb19HRVQoc2Vs' >> /tmp/app.py.b64 \
+ && echo 'Zik6CiAgICAgICAgcGF0aCA9IHVybHBhcnNlKHNlbGYucGF0aCkucGF0aC5yc3RyaXAoIi8iKSBvciAiLyIKICAgICAgICBpZiBw' >> /tmp/app.py.b64 \
+ && echo 'YXRoID09ICIvaGVhbHRoIjoKICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oMjAwLCB7InN0YXR1cyI6ICJvayJ9KQogICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICByZXR1cm4KICAgICAgICBpZiBwYXRoID09ICIvIjoKICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oMjAwLCB7InNlcnZp' >> /tmp/app.py.b64 \
+ && echo 'Y2UiOiAiZG9uZGUtYXBhcnF1ZS1iYWNrZW5kIiwgInN0YXR1cyI6ICJvayJ9KQogICAgICAgICAgICByZXR1cm4KICAgICAgICBt' >> /tmp/app.py.b64 \
+ && echo 'ID0gcmUuZnVsbG1hdGNoKHIiL2FwaS9ncm91cHMvKFtBLVphLXowLTldKykiLCBwYXRoKQogICAgICAgIGlmIG06CiAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgIGNvZGUgPSBtLmdyb3VwKDEpLnVwcGVyKCkKICAgICAgICAgICAgaWYgbm90IENPREVfUkUubWF0Y2goY29kZSk6CiAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICBzZWxmLnNlbmRfanNvbig0MDQsIHsiZXhpc3RzIjogRmFsc2V9KQogICAgICAgICAgICAgICAgcmV0dXJuCiAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgIGlmIHNlbGYuZ3JvdXBfZXhpc3RzKGNvZGUpOgogICAgICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oMjAwLCB7' >> /tmp/app.py.b64 \
+ && echo 'ImV4aXN0cyI6IFRydWV9KQogICAgICAgICAgICBlbHNlOgogICAgICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oNDA0LCB7ImV4' >> /tmp/app.py.b64 \
+ && echo 'aXN0cyI6IEZhbHNlfSkKICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgbSA9IHJlLmZ1bGxtYXRjaChyIi9hcGkvZ3JvdXBzLyhb' >> /tmp/app.py.b64 \
+ && echo 'QS1aYS16MC05XSspL3Nwb3RzLyhcZCspL3Bob3RvIiwgcGF0aCkKICAgICAgICBpZiBtOgogICAgICAgICAgICBjb2RlID0gbS5n' >> /tmp/app.py.b64 \
+ && echo 'cm91cCgxKS51cHBlcigpCiAgICAgICAgICAgIHNwb3RfaWQgPSBpbnQobS5ncm91cCgyKSkKICAgICAgICAgICAgaWYgbm90IENP' >> /tmp/app.py.b64 \
+ && echo 'REVfUkUubWF0Y2goY29kZSkgb3Igbm90IHNlbGYuZ3JvdXBfZXhpc3RzKGNvZGUpOgogICAgICAgICAgICAgICAgc2VsZi5zZW5k' >> /tmp/app.py.b64 \
+ && echo 'X2pzb24oNDA0LCB7ImVycm9yIjogImdyb3VwIG5vdCBmb3VuZCJ9KQogICAgICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'IHdpdGggX2RiX2xvY2s6CiAgICAgICAgICAgICAgICByb3cgPSBEQi5leGVjdXRlKAogICAgICAgICAgICAgICAgICAgICJTRUxF' >> /tmp/app.py.b64 \
+ && echo 'Q1QgcGhvdG8gRlJPTSBzcG90cyBXSEVSRSBpZCA9ID8gQU5EIGdyb3VwX2NvZGUgPSA/IiwKICAgICAgICAgICAgICAgICAgICAo' >> /tmp/app.py.b64 \
+ && echo 'c3BvdF9pZCwgY29kZSksCiAgICAgICAgICAgICAgICApLmZldGNob25lKCkKICAgICAgICAgICAgaWYgcm93IGlzIE5vbmUgb3Ig' >> /tmp/app.py.b64 \
+ && echo 'bm90IHJvd1sicGhvdG8iXToKICAgICAgICAgICAgICAgIHNlbGYuc2VuZF9qc29uKDQwNCwgeyJlcnJvciI6ICJwaG90byBub3Qg' >> /tmp/app.py.b64 \
+ && echo 'Zm91bmQifSkKICAgICAgICAgICAgICAgIHJldHVybgogICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICB3aXRoIG9wZW4o' >> /tmp/app.py.b64 \
+ && echo 'cGhvdG9fcGF0aChzcG90X2lkKSwgInJiIikgYXMgZmg6CiAgICAgICAgICAgICAgICAgICAgYm9keSA9IGZoLnJlYWQoKQogICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICBleGNlcHQgT1NFcnJvcjoKICAgICAgICAgICAgICAgIHNlbGYuc2VuZF9qc29uKDQwNCwgeyJlcnJvciI6ICJwaG90' >> /tmp/app.py.b64 \
+ && echo 'byBub3QgZm91bmQifSkKICAgICAgICAgICAgICAgIHJldHVybgogICAgICAgICAgICBzZWxmLnNlbmRfYnl0ZXMoMjAwLCBib2R5' >> /tmp/app.py.b64 \
+ && echo 'LCAiaW1hZ2UvanBlZyIpCiAgICAgICAgICAgIHJldHVybgogICAgICAgIG0gPSByZS5mdWxsbWF0Y2gociIvYXBpL2dyb3Vwcy8o' >> /tmp/app.py.b64 \
+ && echo 'W0EtWmEtejAtOV0rKS9zcG90cyIsIHBhdGgpCiAgICAgICAgaWYgbToKICAgICAgICAgICAgY29kZSA9IG0uZ3JvdXAoMSkudXBw' >> /tmp/app.py.b64 \
+ && echo 'ZXIoKQogICAgICAgICAgICBpZiBub3QgQ09ERV9SRS5tYXRjaChjb2RlKSBvciBub3Qgc2VsZi5ncm91cF9leGlzdHMoY29kZSk6' >> /tmp/app.py.b64 \
+ && echo 'CiAgICAgICAgICAgICAgICBzZWxmLnNlbmRfanNvbig0MDQsIHsiZXJyb3IiOiAiZ3JvdXAgbm90IGZvdW5kIn0pCiAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICByZXR1cm4KICAgICAgICAgICAgd2l0aCBfZGJfbG9jazoKICAgICAgICAgICAgICAgIHJvd3MgPSBEQi5leGVjdXRl' >> /tmp/app.py.b64 \
+ && echo 'KAogICAgICAgICAgICAgICAgICAgICJTRUxFQ1QgKiBGUk9NIHNwb3RzIFdIRVJFIGdyb3VwX2NvZGUgPSA/IE9SREVSIEJZIHRp' >> /tmp/app.py.b64 \
+ && echo 'bWUgREVTQywgaWQgREVTQyIsCiAgICAgICAgICAgICAgICAgICAgKGNvZGUsKSwKICAgICAgICAgICAgICAgICkuZmV0Y2hhbGwo' >> /tmp/app.py.b64 \
+ && echo 'KQogICAgICAgICAgICBzZWxmLnNlbmRfanNvbigyMDAsIHsic3BvdHMiOiBbc3BvdF90b19kaWN0KHIpIGZvciByIGluIHJvd3Nd' >> /tmp/app.py.b64 \
+ && echo 'fSkKICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgc2VsZi5zZW5kX2pzb24oNDA0LCB7ImVycm9yIjogIm5vdCBmb3VuZCJ9KQoK' >> /tmp/app.py.b64 \
+ && echo 'ICAgIGRlZiBkb19QT1NUKHNlbGYpOgogICAgICAgIHBhdGggPSB1cmxwYXJzZShzZWxmLnBhdGgpLnBhdGgucnN0cmlwKCIvIikg' >> /tmp/app.py.b64 \
+ && echo 'b3IgIi8iCiAgICAgICAgaWYgcGF0aCA9PSAiL2FwaS9ncm91cHMiOgogICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICBj' >> /tmp/app.py.b64 \
+ && echo 'b2RlID0gbmV3X2NvZGUoKQogICAgICAgICAgICBleGNlcHQgUnVudGltZUVycm9yOgogICAgICAgICAgICAgICAgc2VsZi5zZW5k' >> /tmp/app.py.b64 \
+ && echo 'X2pzb24oNTAwLCB7ImVycm9yIjogImNvdWxkIG5vdCBnZW5lcmF0ZSBjb2RlIn0pCiAgICAgICAgICAgICAgICByZXR1cm4KICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgd2l0aCBfZGJfbG9jazoKICAgICAgICAgICAgICAgIERCLmV4ZWN1dGUoIklOU0VSVCBJTlRPIGdyb3VwcyAoY29k' >> /tmp/app.py.b64 \
+ && echo 'ZSkgVkFMVUVTICg/KSIsIChjb2RlLCkpCiAgICAgICAgICAgICAgICBEQi5jb21taXQoKQogICAgICAgICAgICBzZWxmLnNlbmRf' >> /tmp/app.py.b64 \
+ && echo 'anNvbigyMDEsIHsiY29kZSI6IGNvZGV9KQogICAgICAgICAgICByZXR1cm4KICAgICAgICBtID0gcmUuZnVsbG1hdGNoKHIiL2Fw' >> /tmp/app.py.b64 \
+ && echo 'aS9ncm91cHMvKFtBLVphLXowLTldKykvc3BvdHMvKFxkKykvcGhvdG8iLCBwYXRoKQogICAgICAgIGlmIG06CiAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'IGNvZGUgPSBtLmdyb3VwKDEpLnVwcGVyKCkKICAgICAgICAgICAgc3BvdF9pZCA9IGludChtLmdyb3VwKDIpKQogICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICBpZiBub3QgQ09ERV9SRS5tYXRjaChjb2RlKSBvciBub3Qgc2VsZi5ncm91cF9leGlzdHMoY29kZSk6CiAgICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICBzZWxmLnNlbmRfanNvbig0MDQsIHsiZXJyb3IiOiAiZ3JvdXAgbm90IGZvdW5kIn0pCiAgICAgICAgICAgICAgICByZXR1cm4K' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgd2l0aCBfZGJfbG9jazoKICAgICAgICAgICAgICAgIHJvdyA9IERCLmV4ZWN1dGUoCiAgICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgIlNFTEVDVCBpZCBGUk9NIHNwb3RzIFdIRVJFIGlkID0gPyBBTkQgZ3JvdXBfY29kZSA9ID8iLAogICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgIChzcG90X2lkLCBjb2RlKSwKICAgICAgICAgICAgICAgICkuZmV0Y2hvbmUoKQogICAgICAgICAgICBpZiByb3cgaXMg' >> /tmp/app.py.b64 \
+ && echo 'Tm9uZToKICAgICAgICAgICAgICAgIHNlbGYuc2VuZF9qc29uKDQwNCwgeyJlcnJvciI6ICJzcG90IG5vdCBmb3VuZCJ9KQogICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgICAgIGJvZHkgPSBzZWxmLnJlYWRfcmF3KE1BWF9QSE9UT19CWVRFUykKICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgaWYgYm9keSBpcyBOb25lIG9yIG5vdCBib2R5LnN0YXJ0c3dpdGgoSlBFR19NQUdJQyk6CiAgICAgICAgICAgICAgICBz' >> /tmp/app.py.b64 \
+ && echo 'ZWxmLnNlbmRfanNvbig0MDAsIHsiZXJyb3IiOiAianBlZyBib2R5IHJlcXVpcmVkIChtYXggNSBNQikifSkKICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgIHJldHVybgogICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICB3aXRoIG9wZW4ocGhvdG9fcGF0aChzcG90X2lkKSwg' >> /tmp/app.py.b64 \
+ && echo 'IndiIikgYXMgZmg6CiAgICAgICAgICAgICAgICAgICAgZmgud3JpdGUoYm9keSkKICAgICAgICAgICAgZXhjZXB0IE9TRXJyb3I6' >> /tmp/app.py.b64 \
+ && echo 'CiAgICAgICAgICAgICAgICBzZWxmLnNlbmRfanNvbig1MDAsIHsiZXJyb3IiOiAiY291bGQgbm90IHN0b3JlIHBob3RvIn0pCiAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgICByZXR1cm4KICAgICAgICAgICAgd2l0aCBfZGJfbG9jazoKICAgICAgICAgICAgICAgIERCLmV4ZWN1dGUo' >> /tmp/app.py.b64 \
+ && echo 'CiAgICAgICAgICAgICAgICAgICAgIlVQREFURSBzcG90cyBTRVQgcGhvdG8gPSA/IFdIRVJFIGlkID0gPyIsCiAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgKGYie3Nwb3RfaWR9LmpwZyIsIHNwb3RfaWQpLAogICAgICAgICAgICAgICAgKQogICAgICAgICAgICAgICAgREIu' >> /tmp/app.py.b64 \
+ && echo 'Y29tbWl0KCkKICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oMjAxLCB7InBob3RvIjogVHJ1ZX0pCiAgICAgICAgICAgIHJldHVy' >> /tmp/app.py.b64 \
+ && echo 'bgogICAgICAgIG0gPSByZS5mdWxsbWF0Y2gociIvYXBpL2dyb3Vwcy8oW0EtWmEtejAtOV0rKS9zcG90cyIsIHBhdGgpCiAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgaWYgbToKICAgICAgICAgICAgY29kZSA9IG0uZ3JvdXAoMSkudXBwZXIoKQogICAgICAgICAgICBpZiBub3QgQ09ERV9SRS5t' >> /tmp/app.py.b64 \
+ && echo 'YXRjaChjb2RlKSBvciBub3Qgc2VsZi5ncm91cF9leGlzdHMoY29kZSk6CiAgICAgICAgICAgICAgICBzZWxmLnNlbmRfanNvbig0' >> /tmp/app.py.b64 \
+ && echo 'MDQsIHsiZXJyb3IiOiAiZ3JvdXAgbm90IGZvdW5kIn0pCiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICAgICAgZGF0YSA9' >> /tmp/app.py.b64 \
+ && echo 'IHNlbGYucmVhZF9qc29uKCkKICAgICAgICAgICAgaWYgbm90IGlzaW5zdGFuY2UoZGF0YSwgZGljdCk6CiAgICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICBzZWxmLnNlbmRfanNvbig0MDAsIHsiZXJyb3IiOiAiaW52YWxpZCBqc29uIGJvZHkifSkKICAgICAgICAgICAgICAgIHJldHVy' >> /tmp/app.py.b64 \
+ && echo 'bgogICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICBsYXQgPSBmbG9hdChkYXRhWyJsYXQiXSkKICAgICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'IGxuZyA9IGZsb2F0KGRhdGFbImxuZyJdKQogICAgICAgICAgICBleGNlcHQgKEtleUVycm9yLCBUeXBlRXJyb3IsIFZhbHVlRXJy' >> /tmp/app.py.b64 \
+ && echo 'b3IpOgogICAgICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oNDAwLCB7ImVycm9yIjogImxhdCBhbmQgbG5nIGFyZSByZXF1aXJl' >> /tmp/app.py.b64 \
+ && echo 'ZCBudW1iZXJzIn0pCiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICAgICAgaWYgbm90ICgtOTAgPD0gbGF0IDw9IDkwIGFu' >> /tmp/app.py.b64 \
+ && echo 'ZCAtMTgwIDw9IGxuZyA8PSAxODApOgogICAgICAgICAgICAgICAgc2VsZi5zZW5kX2pzb24oNDAwLCB7ImVycm9yIjogImxhdC9s' >> /tmp/app.py.b64 \
+ && echo 'bmcgb3V0IG9mIHJhbmdlIn0pCiAgICAgICAgICAgICAgICByZXR1cm4KICAgICAgICAgICAgc3BvdCA9IHsKICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICJuYW1lIjogc3RyKGRhdGEuZ2V0KCJuYW1lIikgb3IgIiIpWzoyMDBdLAogICAgICAgICAgICAgICAgImxhdCI6IGxhdCwK' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgICAgICJsbmciOiBsbmcsCiAgICAgICAgICAgICAgICAidGltZSI6IHN0cihkYXRhLmdldCgidGltZSIpIG9y' >> /tmp/app.py.b64 \
+ && echo 'ICIiKVs6MTAwXSwKICAgICAgICAgICAgICAgICJub3RlIjogc3RyKGRhdGEuZ2V0KCJub3RlIikgb3IgIiIpWzoxMDAwXSwKICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgICAgICJhZGRyZXNzIjogc3RyKGRhdGEuZ2V0KCJhZGRyZXNzIikgb3IgIiIpWzo1MDBdLAogICAgICAgICAgICB9' >> /tmp/app.py.b64 \
+ && echo 'CiAgICAgICAgICAgIHdpdGggX2RiX2xvY2s6CiAgICAgICAgICAgICAgICBjdXIgPSBEQi5leGVjdXRlKAogICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICIiIklOU0VSVCBJTlRPIHNwb3RzIChncm91cF9jb2RlLCBuYW1lLCBsYXQsIGxuZywgdGltZSwgbm90ZSwgYWRkcmVz' >> /tmp/app.py.b64 \
+ && echo 'cykKICAgICAgICAgICAgICAgICAgICAgICBWQUxVRVMgKD8sID8sID8sID8sID8sID8sID8pIiIiLAogICAgICAgICAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgIChjb2RlLCBzcG90WyJuYW1lIl0sIHNwb3RbImxhdCJdLCBzcG90WyJsbmciXSwgc3BvdFsidGltZSJdLCBzcG90WyJub3Rl' >> /tmp/app.py.b64 \
+ && echo 'Il0sIHNwb3RbImFkZHJlc3MiXSksCiAgICAgICAgICAgICAgICApCiAgICAgICAgICAgICAgICBEQi5jb21taXQoKQogICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgICAgICAgcm93ID0gREIuZXhlY3V0ZSgiU0VMRUNUICogRlJPTSBzcG90cyBXSEVSRSBpZCA9ID8iLCAoY3VyLmxhc3Ryb3dp' >> /tmp/app.py.b64 \
+ && echo 'ZCwpKS5mZXRjaG9uZSgpCiAgICAgICAgICAgIHNlbGYuc2VuZF9qc29uKDIwMSwgc3BvdF90b19kaWN0KHJvdykpCiAgICAgICAg' >> /tmp/app.py.b64 \
+ && echo 'ICAgIHJldHVybgogICAgICAgIHNlbGYuc2VuZF9qc29uKDQwNCwgeyJlcnJvciI6ICJub3QgZm91bmQifSkKCiAgICBkZWYgZG9f' >> /tmp/app.py.b64 \
+ && echo 'T1BUSU9OUyhzZWxmKToKICAgICAgICBzZWxmLnNlbmRfcmVzcG9uc2UoMjA0KQogICAgICAgIHNlbGYuc2VuZF9oZWFkZXIoIkFj' >> /tmp/app.py.b64 \
+ && echo 'Y2Vzcy1Db250cm9sLUFsbG93LU9yaWdpbiIsICIqIikKICAgICAgICBzZWxmLnNlbmRfaGVhZGVyKCJBY2Nlc3MtQ29udHJvbC1B' >> /tmp/app.py.b64 \
+ && echo 'bGxvdy1NZXRob2RzIiwgIkdFVCwgUE9TVCwgT1BUSU9OUyIpCiAgICAgICAgc2VsZi5zZW5kX2hlYWRlcigiQWNjZXNzLUNvbnRy' >> /tmp/app.py.b64 \
+ && echo 'b2wtQWxsb3ctSGVhZGVycyIsICJDb250ZW50LVR5cGUiKQogICAgICAgIHNlbGYuc2VuZF9oZWFkZXIoIkNvbnRlbnQtTGVuZ3Ro' >> /tmp/app.py.b64 \
+ && echo 'IiwgIjAiKQogICAgICAgIHNlbGYuZW5kX2hlYWRlcnMoKQoKCmlmIF9fbmFtZV9fID09ICJfX21haW5fXyI6CiAgICBzZXJ2ZXIg' >> /tmp/app.py.b64 \
+ && echo 'PSBUaHJlYWRpbmdIVFRQU2VydmVyKCgiMC4wLjAuMCIsIFBPUlQpLCBIYW5kbGVyKQogICAgcHJpbnQoZiJkb25kZS1hcGFycXVl' >> /tmp/app.py.b64 \
+ && echo 'LWJhY2tlbmQgZXNjdWNoYW5kbyBlbiAwLjAuMC4wOntQT1JUfSAoREI6IHtEQl9QQVRIfSkiLCBmbHVzaD1UcnVlKQogICAgc2Vy' >> /tmp/app.py.b64 \
+ && echo 'dmVyLnNlcnZlX2ZvcmV2ZXIoKQo=' >> /tmp/app.py.b64
+RUN base64 -d /tmp/app.py.b64 > /app/app.py && python3 -m py_compile /app/app.py && rm /tmp/app.py.b64
+
+ENV PORT=8000
+ENV DB_PATH=/data/dondeaparque.db
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+CMD ["python", "app.py"]

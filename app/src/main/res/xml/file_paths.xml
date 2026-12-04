@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rutas que FileProvider puede compartir con la cámara: el fichero temporal
+     de la foto (caché) y las fotos guardadas (almacenamiento privado). -->
+<paths>
+    <cache-path name="camara" path="camara/" />
+    <files-path name="fotos" path="photos/" />
+</paths>

@@ -1,0 +1,166 @@
+package es.insiteweb.dondeaparque
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** URL base del backend de grupos (desplegado en https://donde-aparque.insiteweb.es). */
+const val GROUP_API_BASE_URL = "https://donde-aparque.insiteweb.es"
+
+/**
+ * Un aparcamiento de un compañero de grupo.
+ * @param id identificador del spot en el servidor (0 si aún no se conoce)
+ * @param photoUrl URL completa de la foto, o "" si el spot no tiene foto
+ */
+data class GroupSpot(
+    val id: Long = 0,
+    val name: String,
+    val latitud: Double,
+    val longitud: Double,
+    val fechaHora: Long,
+    val nota: String = "",
+    val direccion: String = "",
+    val photoUrl: String = ""
+)
+
+/**
+ * Cliente mínimo del backend de grupos, con HttpURLConnection (sin dependencias nuevas).
+ * Todas las funciones son bloqueantes: llamarlas siempre desde un hilo en segundo plano.
+ * Cualquier fallo de red se devuelve como Result.failure: la app sigue funcionando en local.
+ */
+object GroupApi {
+
+    private const val TIMEOUT_MS = 10_000
+
+    /** POST /api/groups → el código nuevo de 6 caracteres. */
+    fun createGroup(): Result<String> = runCatching {
+        val conn = openConnection("$GROUP_API_BASE_URL/api/groups", "POST")
+        try {
+            conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+            checkOk(conn, "crear el grupo")
+            JSONObject(readBody(conn)).getString("code")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET /api/groups/{code} → true si existe, false si da 404. */
+    fun groupExists(code: String): Result<Boolean> = runCatching {
+        val conn = openConnection("$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}", "GET")
+        try {
+            when (val status = conn.responseCode) {
+                HttpURLConnection.HTTP_OK -> JSONObject(readBody(conn)).optBoolean("exists", true)
+                HttpURLConnection.HTTP_NOT_FOUND -> false
+                else -> error("El servidor respondió $status al comprobar el grupo.")
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /api/groups/{code}/spots: sube un aparcamiento al grupo; devuelve su id en el servidor. */
+    fun uploadSpot(code: String, spot: GroupSpot): Result<Long> = runCatching {
+        val conn = openConnection("$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/spots", "POST")
+        try {
+            val body = JSONObject().apply {
+                put("name", spot.name)
+                put("lat", spot.latitud)
+                put("lng", spot.longitud)
+                put("time", spot.fechaHora)
+                put("note", spot.nota)
+                put("address", spot.direccion)
+            }.toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            checkOk(conn, "subir el aparcamiento al grupo")
+            JSONObject(readBody(conn)).optLong("id", 0)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST /api/groups/{code}/spots/{id}/photo: sube la foto JPEG (ya comprimida) de un spot. */
+    fun uploadPhoto(code: String, spotId: Long, jpeg: ByteArray): Result<Unit> = runCatching {
+        val conn = openConnection(
+            "$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/spots/$spotId/photo",
+            "POST",
+            "image/jpeg"
+        )
+        try {
+            conn.outputStream.use { it.write(jpeg) }
+            checkOk(conn, "subir la foto al grupo")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET de una foto del grupo (URL completa): devuelve los bytes JPEG. */
+    fun downloadPhoto(url: String): Result<ByteArray> = runCatching {
+        val conn = openConnection(url, "GET")
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                error("La foto respondió ${conn.responseCode}.")
+            }
+            conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** GET /api/groups/{code}/spots → aparcamientos del grupo, del más reciente al más antiguo. */
+    fun fetchSpots(code: String): Result<List<GroupSpot>> = runCatching {
+        val conn = openConnection("$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/spots", "GET")
+        try {
+            checkOk(conn, "cargar los aparcamientos del grupo")
+            val array: JSONArray = JSONObject(readBody(conn)).optJSONArray("spots") ?: JSONArray()
+            buildList {
+                for (i in 0 until array.length()) {
+                    val o = array.getJSONObject(i)
+                    add(
+                        GroupSpot(
+                            id = o.optLong("id", 0),
+                            name = o.optString("name", ""),
+                            latitud = o.optDouble("lat"),
+                            longitud = o.optDouble("lng"),
+                            fechaHora = o.optLong("time"),
+                            nota = o.optString("note", ""),
+                            direccion = o.optString("address", ""),
+                            photoUrl = o.optString("photo_url", "").let {
+                                if (it.isBlank()) "" else GROUP_API_BASE_URL + it
+                            }
+                        )
+                    )
+                }
+            }.sortedByDescending { it.fechaHora }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun openConnection(
+        url: String,
+        method: String,
+        contentType: String = "application/json; charset=utf-8"
+    ): HttpURLConnection {
+        return (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            setRequestProperty("Content-Type", contentType)
+            setRequestProperty("Accept", "application/json")
+            if (method == "POST") doOutput = true
+        }
+    }
+
+    private fun checkOk(conn: HttpURLConnection, accion: String) {
+        val status = conn.responseCode
+        if (status != HttpURLConnection.HTTP_OK && status != HttpURLConnection.HTTP_CREATED) {
+            error("No se pudo $accion (código $status).")
+        }
+    }
+
+    private fun readBody(conn: HttpURLConnection): String {
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+    }
+}

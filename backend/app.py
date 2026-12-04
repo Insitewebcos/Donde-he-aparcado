@@ -1,0 +1,325 @@
+"""Backend de grupos para la app Android «Dónde aparqué».
+
+API mínima, sin dependencias (solo stdlib de Python) + SQLite.
+Sin cuentas ni registro: el código de grupo (6 caracteres) es la única clave.
+Solo se guarda el nombre visible que el usuario escribe al aparcar.
+
+Contrato:
+  POST /api/groups                     -> {"code": "ABC123"}
+  GET  /api/groups/{code}              -> {"exists": true} o 404
+  POST /api/groups/{code}/spots        -> 201 con el spot guardado
+  GET  /api/groups/{code}/spots        -> {"spots": [...]} más reciente primero
+  POST /api/groups/{code}/spots/{id}/photo -> 201 {"photo": true} (bytes JPEG)
+  GET  /api/groups/{code}/spots/{id}/photo -> la foto JPEG, o 404 si no hay
+  GET  /health                         -> {"status": "ok"}
+
+  La foto es opcional por spot. En la lista, un spot con foto trae
+  "photo_url": "/api/groups/{code}/spots/{id}/photo"; sin foto ese campo
+  no aparece (los clientes antiguos lo ignoran). Las fotos se guardan
+  como ficheros en PHOTOS_DIR (dentro del volumen persistente).
+
+Variables de entorno:
+  PORT       puerto de escucha (por defecto 8000)
+  DB_PATH    ruta del SQLite (por defecto /data/dondeaparque.db)
+  PHOTOS_DIR carpeta de las fotos (por defecto /data/photos)
+"""
+
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+PORT = int(os.environ.get("PORT", "8000"))
+DB_PATH = os.environ.get("DB_PATH", "/data/dondeaparque.db")
+PHOTOS_DIR = os.environ.get("PHOTOS_DIR", "/data/photos")
+
+# Sin caracteres que se confundan: sin 0/O, 1/I/l.
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LEN = 6
+CODE_RE = re.compile(r"^[A-HJ-NP-Z2-9]{6}$")
+
+MAX_BODY_BYTES = 64 * 1024
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+JPEG_MAGIC = b"\xff\xd8\xff"
+
+_db_lock = threading.Lock()
+
+
+def get_db():
+    directory = os.path.dirname(DB_PATH)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS groups (
+               code TEXT PRIMARY KEY,
+               created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+           )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS spots (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               group_code TEXT NOT NULL REFERENCES groups(code),
+               name TEXT NOT NULL DEFAULT '',
+               lat REAL NOT NULL,
+               lng REAL NOT NULL,
+               time TEXT NOT NULL DEFAULT '',
+               note TEXT NOT NULL DEFAULT '',
+               address TEXT NOT NULL DEFAULT ''
+           )"""
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_spots_group ON spots(group_code, id DESC)")
+    # Migración v1.4: foto opcional por spot. Solo si la columna no existe:
+    # las BD ya creadas (con spots sin foto) siguen funcionando tal cual.
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(spots)").fetchall()]
+    if "photo" not in cols:
+        conn.execute("ALTER TABLE spots ADD COLUMN photo TEXT NOT NULL DEFAULT ''")
+    conn.commit()
+    return conn
+
+
+DB = get_db()
+
+
+def new_code():
+    for _ in range(20):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
+        with _db_lock:
+            exists = DB.execute("SELECT 1 FROM groups WHERE code = ?", (code,)).fetchone()
+        if not exists:
+            return code
+    raise RuntimeError("no se pudo generar un código libre")
+
+
+def spot_to_dict(row):
+    spot = {
+        "id": row["id"],
+        "name": row["name"],
+        "lat": row["lat"],
+        "lng": row["lng"],
+        "time": row["time"],
+        "note": row["note"],
+        "address": row["address"],
+    }
+    # Solo si el spot tiene foto: los clientes antiguos ignoran el campo.
+    if row["photo"]:
+        spot["photo_url"] = (
+            f"/api/groups/{row['group_code']}/spots/{row['id']}/photo"
+        )
+    return spot
+
+
+def photo_path(spot_id):
+    os.makedirs(PHOTOS_DIR, exist_ok=True)
+    return os.path.join(PHOTOS_DIR, f"{spot_id}.jpg")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    # -- utilidades -----------------------------------------------------
+    def log_message(self, *args):  # sin logs ruidosos
+        pass
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_bytes(self, status, body, content_type):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY_BYTES:
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    def read_raw(self, max_bytes):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > max_bytes:
+            return None
+        try:
+            return self.rfile.read(length)
+        except (OSError, ValueError):
+            return None
+
+    def group_exists(self, code):
+        with _db_lock:
+            return DB.execute("SELECT 1 FROM groups WHERE code = ?", (code,)).fetchone() is not None
+
+    # -- rutas ----------------------------------------------------------
+    def do_GET(self):
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        if path == "/health":
+            self.send_json(200, {"status": "ok"})
+            return
+        if path == "/":
+            self.send_json(200, {"service": "donde-aparque-backend", "status": "ok"})
+            return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)", path)
+        if m:
+            code = m.group(1).upper()
+            if not CODE_RE.match(code):
+                self.send_json(404, {"exists": False})
+                return
+            if self.group_exists(code):
+                self.send_json(200, {"exists": True})
+            else:
+                self.send_json(404, {"exists": False})
+            return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/spots/(\d+)/photo", path)
+        if m:
+            code = m.group(1).upper()
+            spot_id = int(m.group(2))
+            if not CODE_RE.match(code) or not self.group_exists(code):
+                self.send_json(404, {"error": "group not found"})
+                return
+            with _db_lock:
+                row = DB.execute(
+                    "SELECT photo FROM spots WHERE id = ? AND group_code = ?",
+                    (spot_id, code),
+                ).fetchone()
+            if row is None or not row["photo"]:
+                self.send_json(404, {"error": "photo not found"})
+                return
+            try:
+                with open(photo_path(spot_id), "rb") as fh:
+                    body = fh.read()
+            except OSError:
+                self.send_json(404, {"error": "photo not found"})
+                return
+            self.send_bytes(200, body, "image/jpeg")
+            return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/spots", path)
+        if m:
+            code = m.group(1).upper()
+            if not CODE_RE.match(code) or not self.group_exists(code):
+                self.send_json(404, {"error": "group not found"})
+                return
+            with _db_lock:
+                rows = DB.execute(
+                    "SELECT * FROM spots WHERE group_code = ? ORDER BY time DESC, id DESC",
+                    (code,),
+                ).fetchall()
+            self.send_json(200, {"spots": [spot_to_dict(r) for r in rows]})
+            return
+        self.send_json(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        if path == "/api/groups":
+            try:
+                code = new_code()
+            except RuntimeError:
+                self.send_json(500, {"error": "could not generate code"})
+                return
+            with _db_lock:
+                DB.execute("INSERT INTO groups (code) VALUES (?)", (code,))
+                DB.commit()
+            self.send_json(201, {"code": code})
+            return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/spots/(\d+)/photo", path)
+        if m:
+            code = m.group(1).upper()
+            spot_id = int(m.group(2))
+            if not CODE_RE.match(code) or not self.group_exists(code):
+                self.send_json(404, {"error": "group not found"})
+                return
+            with _db_lock:
+                row = DB.execute(
+                    "SELECT id FROM spots WHERE id = ? AND group_code = ?",
+                    (spot_id, code),
+                ).fetchone()
+            if row is None:
+                self.send_json(404, {"error": "spot not found"})
+                return
+            body = self.read_raw(MAX_PHOTO_BYTES)
+            if body is None or not body.startswith(JPEG_MAGIC):
+                self.send_json(400, {"error": "jpeg body required (max 5 MB)"})
+                return
+            try:
+                with open(photo_path(spot_id), "wb") as fh:
+                    fh.write(body)
+            except OSError:
+                self.send_json(500, {"error": "could not store photo"})
+                return
+            with _db_lock:
+                DB.execute(
+                    "UPDATE spots SET photo = ? WHERE id = ?",
+                    (f"{spot_id}.jpg", spot_id),
+                )
+                DB.commit()
+            self.send_json(201, {"photo": True})
+            return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/spots", path)
+        if m:
+            code = m.group(1).upper()
+            if not CODE_RE.match(code) or not self.group_exists(code):
+                self.send_json(404, {"error": "group not found"})
+                return
+            data = self.read_json()
+            if not isinstance(data, dict):
+                self.send_json(400, {"error": "invalid json body"})
+                return
+            try:
+                lat = float(data["lat"])
+                lng = float(data["lng"])
+            except (KeyError, TypeError, ValueError):
+                self.send_json(400, {"error": "lat and lng are required numbers"})
+                return
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                self.send_json(400, {"error": "lat/lng out of range"})
+                return
+            spot = {
+                "name": str(data.get("name") or "")[:200],
+                "lat": lat,
+                "lng": lng,
+                "time": str(data.get("time") or "")[:100],
+                "note": str(data.get("note") or "")[:1000],
+                "address": str(data.get("address") or "")[:500],
+            }
+            with _db_lock:
+                cur = DB.execute(
+                    """INSERT INTO spots (group_code, name, lat, lng, time, note, address)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (code, spot["name"], spot["lat"], spot["lng"], spot["time"], spot["note"], spot["address"]),
+                )
+                DB.commit()
+                row = DB.execute("SELECT * FROM spots WHERE id = ?", (cur.lastrowid,)).fetchone()
+            self.send_json(201, spot_to_dict(row))
+            return
+        self.send_json(404, {"error": "not found"})
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"donde-aparque-backend escuchando en 0.0.0.0:{PORT} (DB: {DB_PATH})", flush=True)
+    server.serve_forever()
