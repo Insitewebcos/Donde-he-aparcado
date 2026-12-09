@@ -22,6 +22,10 @@ Cuerpo de un spot (JSON): `{name, lat, lng, time, note, address}`.
 Un spot con foto trae además `"photo_url": "/api/groups/{code}/spots/{id}/photo"`;
 sin foto ese campo no aparece (los clientes antiguos lo ignoran). Las fotos se
 guardan como ficheros `{id}.jpg` en `PHOTOS_DIR` (dentro del volumen persistente).
+Un spot con coche (v1.6) trae además `"car_name"` y `"car_brand"` (la marca
+solo si tiene); sin coche esos campos no aparecen (los clientes antiguos los
+ignoran). Los spots guardados antes de la v1.6 no tienen coche y se devuelven
+sin esos campos.
 
 El código de grupo usa el alfabeto `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`
 (sin `0`/`O`, `1`/`I`/`l` para que no se confundan al dictarlo).

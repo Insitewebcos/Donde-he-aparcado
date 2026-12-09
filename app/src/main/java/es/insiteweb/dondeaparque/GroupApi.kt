@@ -12,6 +12,9 @@ const val GROUP_API_BASE_URL = "https://donde-aparque.insiteweb.es"
  * Un aparcamiento de un compañero de grupo.
  * @param id identificador del spot en el servidor (0 si aún no se conoce)
  * @param photoUrl URL completa de la foto, o "" si el spot no tiene foto
+ * @param cocheNombre nombre del coche con el que se aparcó ("" si el spot
+ *             es anterior a la v1.6 y no tiene coche)
+ * @param cocheMarca marca del coche ("" si no tiene marca o no tiene coche)
  */
 data class GroupSpot(
     val id: Long = 0,
@@ -21,7 +24,9 @@ data class GroupSpot(
     val fechaHora: Long,
     val nota: String = "",
     val direccion: String = "",
-    val photoUrl: String = ""
+    val photoUrl: String = "",
+    val cocheNombre: String = "",
+    val cocheMarca: String = ""
 )
 
 /**
@@ -70,6 +75,8 @@ object GroupApi {
                 put("time", spot.fechaHora)
                 put("note", spot.nota)
                 put("address", spot.direccion)
+                put("car_name", spot.cocheNombre)
+                put("car_brand", spot.cocheMarca)
             }.toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             checkOk(conn, "subir el aparcamiento al grupo")
@@ -127,7 +134,9 @@ object GroupApi {
                             direccion = o.optString("address", ""),
                             photoUrl = o.optString("photo_url", "").let {
                                 if (it.isBlank()) "" else GROUP_API_BASE_URL + it
-                            }
+                            },
+                            cocheNombre = o.optString("car_name", ""),
+                            cocheMarca = o.optString("car_brand", "")
                         )
                     )
                 }

@@ -16,6 +16,13 @@ import org.json.JSONObject
  * @param direccion dirección legible opcional (geocodificación inversa)
  * @param foto nombre del fichero de la foto en el almacenamiento privado
  *             de la app ("", si el aparcamiento no tiene foto)
+ * @param cocheId id del coche elegido al guardar (0 si la posición es
+ *             anterior a la v1.6 y no tiene coche)
+ * @param cocheNombre nombre del coche elegido, como texto: las posiciones
+ *             ya guardadas conservan el nombre aunque el coche se borre
+ *             del registro ("" si no tiene coche)
+ * @param cocheMarca marca del coche elegido, como texto ("" si no tiene
+ *             marca o no tiene coche)
  */
 data class Spot(
     val id: Long,
@@ -24,7 +31,10 @@ data class Spot(
     val fechaHora: Long,
     val nota: String = "",
     val direccion: String = "",
-    val foto: String = ""
+    val foto: String = "",
+    val cocheId: Long = 0,
+    val cocheNombre: String = "",
+    val cocheMarca: String = ""
 )
 
 /** Guardado local de los aparcamientos en SharedPreferences como array JSON. */
@@ -53,7 +63,10 @@ object SpotStore {
                             fechaHora = o.optLong("time"),
                             nota = o.optString("note", ""),
                             direccion = o.optString("address", ""),
-                            foto = o.optString("photo", "")
+                            foto = o.optString("photo", ""),
+                            cocheId = o.optLong("car_id", 0),
+                            cocheNombre = o.optString("car_name", ""),
+                            cocheMarca = o.optString("car_brand", "")
                         )
                     )
                 }
@@ -78,6 +91,9 @@ object SpotStore {
                     put("note", s.nota)
                     put("address", s.direccion)
                     put("photo", s.foto)
+                    put("car_id", s.cocheId)
+                    put("car_name", s.cocheNombre)
+                    put("car_brand", s.cocheMarca)
                 }
             )
         }

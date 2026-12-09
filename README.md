@@ -3,6 +3,15 @@
 App nativa de Android para guardar las coordenadas GPS de donde aparcas el
 coche y volver a por él al día siguiente sin olvidar dónde lo dejaste.
 
+**Versión 1.6 (09/12/2026):** coches: cada usuario da de alta sus coches
+en «Mis coches» (nombre obligatorio, marca opcional) y al guardar dónde
+aparca tiene que elegir uno obligatoriamente; el coche queda en la
+posición (local y grupo), así el grupo ve qué coche está aparcado dónde.
+Las posiciones guardadas antes de la 1.6 no tienen coche y se muestran
+sin coche. El backend (`backend/`) acepta, guarda y devuelve el campo
+coche en los spots; los clientes antiguos que no lo envían siguen
+funcionando.
+
 **Versión 1.5 (04/12/2026):** cada miembro del grupo puede eliminar de su
 propia vista las posiciones del grupo (papelera en cada tarjeta; solo se
 oculta en ese móvil, los demás la siguen viendo).
@@ -28,7 +37,10 @@ acentos en azul medio/profundo. Sin cambios de funcionamiento.
 
 - **Botón grande «Guardar dónde aparco»**: guarda tu posición GPS actual
   (primero GPS, si no hay cobertura usa la red; si no hay fix en 15 segundos,
-  usa la última posición conocida).
+  usa la última posición conocida). Al guardar tienes que elegir con qué
+  coche aparcas (da de alta tus coches en «Mis coches»: nombre obligatorio,
+  marca opcional; si no tienes ninguno, la app te pide dar de alta uno
+  antes de guardar).
 - Al guardar puedes añadir una **nota opcional** («planta −1, columna C4…»).
 - **Tarjeta del aparcamiento actual**: dirección (si se puede resolver) o
   coordenadas, fecha y hora, **distancia desde donde estás** («a 350 m de ti»,

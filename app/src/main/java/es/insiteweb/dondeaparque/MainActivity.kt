@@ -51,6 +51,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -117,6 +118,10 @@ class MainActivity : ComponentActivity() {
     private var fotoPendiente by mutableStateOf<Bitmap?>(null)
     private var fotoAmpliada by mutableStateOf<Bitmap?>(null)
     private var fotoCamaraArchivo: File? = null
+    // Coches dados de alta en este móvil.
+    private var coches by mutableStateOf<List<Car>>(emptyList())
+    private var dialogoCoches by mutableStateOf(false)
+    private var cocheABorrar by mutableStateOf<Car?>(null)
 
     /** Pide el permiso de ubicación cuando hace falta. */
     private val permisoLauncher = registerForActivityResult(
@@ -199,6 +204,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         spots = SpotStore.load(this)
+        coches = CarStore.load(this)
         grupo = GroupStore.load(this)
         if (grupo != null) actualizarGrupo()
         // Si ya hay permiso, calcula la distancia con la última posición conocida.
@@ -349,10 +355,10 @@ class MainActivity : ComponentActivity() {
     // ------------------------------------------------------------------
 
     /**
-     * Guarda el aparcamiento pendiente con su nota, dirección (si se puede) y
-     * foto opcional. Sin foto funciona exactamente como antes.
+     * Guarda el aparcamiento pendiente con su coche, su nota, su dirección
+     * (si se puede) y su foto opcional. Sin foto funciona exactamente como antes.
      */
-    private fun confirmarGuardado(nota: String, foto: Bitmap?, onHecho: () -> Unit) {
+    private fun confirmarGuardado(nota: String, foto: Bitmap?, coche: Car, onHecho: () -> Unit) {
         val ubicacion = ubicacionPendiente ?: return
         // La geocodificación puede tardar: se hace en segundo plano.
         Thread {
@@ -367,7 +373,10 @@ class MainActivity : ComponentActivity() {
                 fechaHora = System.currentTimeMillis(),
                 nota = nota.trim(),
                 direccion = direccion,
-                foto = fotoArchivo
+                foto = fotoArchivo,
+                cocheId = coche.id,
+                cocheNombre = coche.nombre,
+                cocheMarca = coche.marca
             )
             spots = SpotStore.add(this, spot)
             distanciaActual = null
@@ -383,7 +392,9 @@ class MainActivity : ComponentActivity() {
                         longitud = spot.longitud,
                         fechaHora = spot.fechaHora,
                         nota = spot.nota,
-                        direccion = spot.direccion
+                        direccion = spot.direccion,
+                        cocheNombre = spot.cocheNombre,
+                        cocheMarca = spot.cocheMarca
                     )
                 )
                 val serverId = subido.getOrNull()
@@ -473,7 +484,9 @@ class MainActivity : ComponentActivity() {
                                 longitud = local.longitud,
                                 fechaHora = local.fechaHora,
                                 nota = local.nota,
-                                direccion = local.direccion
+                                direccion = local.direccion,
+                                cocheNombre = local.cocheNombre,
+                                cocheMarca = local.cocheMarca
                             )
                         )
                         val serverId = subido.getOrNull()
@@ -749,6 +762,14 @@ class MainActivity : ComponentActivity() {
                                 formatearFecha(actual.fechaHora),
                                 style = MaterialTheme.typography.bodyMedium
                             )
+                            val cocheActual = textoCoche(actual.cocheNombre, actual.cocheMarca)
+                            if (cocheActual.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Coche: $cocheActual",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                             if (actual.nota.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -843,6 +864,13 @@ class MainActivity : ComponentActivity() {
                                             formatearFecha(spot.fechaHora),
                                             style = MaterialTheme.typography.bodyMedium
                                         )
+                                        val cocheHistorial = textoCoche(spot.cocheNombre, spot.cocheMarca)
+                                        if (cocheHistorial.isNotBlank()) {
+                                            Text(
+                                                "Coche: $cocheHistorial",
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
                                         if (spot.nota.isNotBlank()) {
                                             Text(
                                                 "Nota: ${spot.nota}",
@@ -862,6 +890,60 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+                }
+
+                // Sección de coches: dar de alta los coches y borrarlos.
+                // Al guardar dónde aparcas tendrás que elegir uno.
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    "Mis coches",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        if (coches.isEmpty()) {
+                            Text(
+                                "Aún no tienes ningún coche dado de alta. " +
+                                    "Da de alta al menos uno: al guardar dónde " +
+                                    "aparcas tendrás que elegir con qué coche.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            for (coche in coches) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            coche.nombre,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (coche.marca.isNotBlank()) {
+                                            Text(
+                                                coche.marca,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { cocheABorrar = coche }) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "Borrar coche"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { dialogoCoches = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Añadir coche") }
                     }
                 }
 
@@ -966,6 +1048,13 @@ class MainActivity : ComponentActivity() {
                                         "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
                                         style = MaterialTheme.typography.bodyMedium
                                     )
+                                    val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
+                                    if (cocheGrupo.isNotBlank()) {
+                                        Text(
+                                            "Coche: $cocheGrupo",
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
                                     if (groupSpot.nota.isNotBlank()) {
                                         Text(
                                             "Nota: ${groupSpot.nota}",
@@ -997,13 +1086,45 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Diálogo para añadir la nota al guardar.
+        // Diálogo para elegir el coche y añadir la nota al guardar.
         if (dialogoGuardar) {
+            // Si solo hay un coche dado de alta, queda elegido por defecto.
+            var cocheElegidoId by remember {
+                mutableStateOf(if (coches.size == 1) coches[0].id else 0L)
+            }
             AlertDialog(
                 onDismissRequest = { dialogoGuardar = false; nota = ""; fotoPendiente = null },
                 title = { Text("Aparcamiento guardado") },
                 text = {
                     Column {
+                        Text(
+                            "Coche (obligatorio)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (coches.isEmpty()) {
+                            Text(
+                                "Aún no tienes ningún coche dado de alta. " +
+                                    "Da de alta uno para poder guardar la posición."
+                            )
+                        } else {
+                            for (coche in coches) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { cocheElegidoId = coche.id },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = cocheElegidoId == coche.id,
+                                        onClick = { cocheElegidoId = coche.id }
+                                    )
+                                    Text(textoCoche(coche.nombre, coche.marca))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
                         Text("¿Quieres añadir una nota para encontrarlo mejor?")
                         Spacer(Modifier.height(12.dp))
                         OutlinedTextField(
@@ -1047,20 +1168,118 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 confirmButton = {
+                    if (coches.isEmpty()) {
+                        // Sin coches no se puede guardar: el botón lleva al alta.
+                        TextButton(onClick = {
+                            dialogoGuardar = false
+                            nota = ""
+                            fotoPendiente = null
+                            dialogoCoches = true
+                        }) { Text("Dar de alta un coche") }
+                    } else {
+                        TextButton(onClick = {
+                            val coche = coches.firstOrNull { it.id == cocheElegidoId }
+                            if (coche == null) {
+                                mensaje = "Elige un coche para guardar la posición."
+                            } else {
+                                dialogoGuardar = false
+                                val notaGuardada = nota
+                                val fotoGuardada = fotoPendiente
+                                nota = ""
+                                fotoPendiente = null
+                                // La dirección se resuelve en segundo plano dentro de confirmarGuardado.
+                                scope.launch(Dispatchers.IO) {
+                                    confirmarGuardado(notaGuardada, fotoGuardada, coche) {}
+                                }
+                            }
+                        }) { Text("Guardar") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { dialogoGuardar = false; nota = ""; fotoPendiente = null }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        // Dar de alta un coche: nombre obligatorio, marca opcional.
+        if (dialogoCoches) {
+            var nombreCoche by remember { mutableStateOf("") }
+            var marcaCoche by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { dialogoCoches = false },
+                title = { Text("Añadir coche") },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = nombreCoche,
+                            onValueChange = { nombreCoche = it },
+                            label = { Text("Nombre *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = marcaCoche,
+                            onValueChange = { marcaCoche = it },
+                            label = { Text("Marca (opcional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
                     TextButton(onClick = {
-                        dialogoGuardar = false
-                        val notaGuardada = nota
-                        val fotoGuardada = fotoPendiente
-                        nota = ""
-                        fotoPendiente = null
-                        // La dirección se resuelve en segundo plano dentro de confirmarGuardado.
-                        scope.launch(Dispatchers.IO) {
-                            confirmarGuardado(notaGuardada, fotoGuardada) {}
+                        if (nombreCoche.isBlank()) {
+                            mensaje = "El nombre del coche es obligatorio."
+                        } else {
+                            val nombreGuardado = nombreCoche.trim()
+                            coches = CarStore.add(
+                                this,
+                                Car(
+                                    id = System.currentTimeMillis(),
+                                    nombre = nombreGuardado,
+                                    marca = marcaCoche.trim()
+                                )
+                            )
+                            dialogoCoches = false
+                            mensaje = "Coche $nombreGuardado dado de alta. " +
+                                "Ya puedes guardar la posición."
                         }
                     }) { Text("Guardar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoGuardar = false; nota = ""; fotoPendiente = null }) {
+                    TextButton(onClick = { dialogoCoches = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        // Confirmación antes de borrar un coche del registro (las posiciones
+        // ya guardadas con ese coche conservan su nombre y su marca).
+        cocheABorrar?.let { coche ->
+            AlertDialog(
+                onDismissRequest = { cocheABorrar = null },
+                title = { Text("Borrar coche") },
+                text = {
+                    Text(
+                        "¿Seguro que quieres borrar el coche " +
+                            "${textoCoche(coche.nombre, coche.marca)}? " +
+                            "Las posiciones ya guardadas con este coche " +
+                            "conservarán su nombre."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        cocheABorrar = null
+                        coches = CarStore.delete(this, coche.id)
+                        mensaje = "Coche borrado."
+                    }) { Text("Borrar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { cocheABorrar = null }) {
                         Text("Cancelar")
                     }
                 }

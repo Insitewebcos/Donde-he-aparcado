@@ -18,6 +18,11 @@ Contrato:
   no aparece (los clientes antiguos lo ignoran). Las fotos se guardan
   como ficheros en PHOTOS_DIR (dentro del volumen persistente).
 
+  El coche es opcional por spot (v1.6): en la lista, un spot con coche
+  trae "car_name" y "car_brand" (la marca solo si tiene); sin coche esos
+  campos no aparecen (los clientes antiguos los ignoran). Los spots
+  guardados antes de la v1.6 no tienen coche y siguen funcionando tal cual.
+
 Variables de entorno:
   PORT       puerto de escucha (por defecto 8000)
   DB_PATH    ruta del SQLite (por defecto /data/dondeaparque.db)
@@ -81,6 +86,13 @@ def get_db():
     cols = [r[1] for r in conn.execute("PRAGMA table_info(spots)").fetchall()]
     if "photo" not in cols:
         conn.execute("ALTER TABLE spots ADD COLUMN photo TEXT NOT NULL DEFAULT ''")
+    # Migración v1.6: coche opcional por spot. Solo si las columnas no
+    # existen: los spots guardados antes de la v1.6 no tienen coche y
+    # siguen funcionando tal cual.
+    if "car_name" not in cols:
+        conn.execute("ALTER TABLE spots ADD COLUMN car_name TEXT NOT NULL DEFAULT ''")
+    if "car_brand" not in cols:
+        conn.execute("ALTER TABLE spots ADD COLUMN car_brand TEXT NOT NULL DEFAULT ''")
     conn.commit()
     return conn
 
@@ -113,6 +125,11 @@ def spot_to_dict(row):
         spot["photo_url"] = (
             f"/api/groups/{row['group_code']}/spots/{row['id']}/photo"
         )
+    # Solo si el spot tiene coche: los clientes antiguos ignoran los campos.
+    if row["car_name"]:
+        spot["car_name"] = row["car_name"]
+        if row["car_brand"]:
+            spot["car_brand"] = row["car_brand"]
     return spot
 
 
@@ -297,12 +314,16 @@ class Handler(BaseHTTPRequestHandler):
                 "time": str(data.get("time") or "")[:100],
                 "note": str(data.get("note") or "")[:1000],
                 "address": str(data.get("address") or "")[:500],
+                "car_name": str(data.get("car_name") or "")[:200],
+                "car_brand": str(data.get("car_brand") or "")[:200],
             }
             with _db_lock:
                 cur = DB.execute(
-                    """INSERT INTO spots (group_code, name, lat, lng, time, note, address)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (code, spot["name"], spot["lat"], spot["lng"], spot["time"], spot["note"], spot["address"]),
+                    """INSERT INTO spots (group_code, name, lat, lng, time, note, address,
+                                         car_name, car_brand)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (code, spot["name"], spot["lat"], spot["lng"], spot["time"], spot["note"], spot["address"],
+                     spot["car_name"], spot["car_brand"]),
                 )
                 DB.commit()
                 row = DB.execute("SELECT * FROM spots WHERE id = ?", (cur.lastrowid,)).fetchone()
