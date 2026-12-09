@@ -3,6 +3,11 @@
 App nativa de Android para guardar las coordenadas GPS de donde aparcas el
 coche y volver a por él al día siguiente sin olvidar dónde lo dejaste.
 
+**Versión 1.8 (09/12/2026):** Inicio ya no lleva las secciones «Mis coches»
+ni «Grupo»: los coches y el grupo se gestionan solo desde el menú hamburguesa
+(☰). La lista de aparcamientos del grupo ahora se ve dentro de la pantalla
+«Grupo», bajo los datos del grupo. Sin cambios de backend.
+
 **Versión 1.7 (09/12/2026):** menú hamburguesa (☰) arriba a la derecha con
 «Añadir Coche» y «Grupo». «Añadir Coche» abre la gestión de coches (lista,
 alta y edición de nombre y marca; el borrado sigue con confirmación). «Grupo»

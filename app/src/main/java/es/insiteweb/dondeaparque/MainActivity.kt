@@ -975,189 +975,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Sección de coches: dar de alta los coches y borrarlos.
-                // Al guardar dónde aparcas tendrás que elegir uno.
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "Mis coches",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(8.dp))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        if (coches.isEmpty()) {
-                            Text(
-                                "Aún no tienes ningún coche dado de alta. " +
-                                    "Da de alta al menos uno: al guardar dónde " +
-                                    "aparcas tendrás que elegir con qué coche.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        } else {
-                            for (coche in coches) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            coche.nombre,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        if (coche.marca.isNotBlank()) {
-                                            Text(
-                                                coche.marca,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = { cocheABorrar = coche }) {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = "Borrar coche"
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = { pantalla = Pantalla.COCHES },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Gestionar coches") }
-                    }
-                }
-
-                // Sección de grupo: crear, unirse o ver los aparcamientos del grupo.
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "Grupo",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(8.dp))
-                val membershipActual = grupo
-                if (membershipActual == null) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                "Comparte dónde aparcáis con tu grupo: crea un grupo y " +
-                                    "pasa el código, o únete con el código que te den. " +
-                                    "Sin grupo, la app funciona solo en este móvil.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { pantalla = Pantalla.GRUPO },
-                                    enabled = !cargandoGrupo,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Crear grupo") }
-                                OutlinedButton(
-                                    onClick = { pantalla = Pantalla.GRUPO },
-                                    enabled = !cargandoGrupo,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Unirse a un grupo") }
-                            }
-                        }
-                    }
-                } else {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                "Grupo ${membershipActual.code}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "Tu nombre en el grupo: ${membershipActual.name}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { actualizarGrupo() },
-                                    enabled = !cargandoGrupo,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Actualizar") }
-                                OutlinedButton(
-                                    onClick = { dialogoSalirGrupo = true },
-                                    enabled = !cargandoGrupo,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Salir del grupo") }
-                            }
-                        }
-                    }
-                    if (cargandoGrupo) {
-                        Spacer(Modifier.height(12.dp))
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (groupSpots.isEmpty() && !cargandoGrupo) {
-                        Text(
-                            "Aún nadie del grupo ha compartido dónde aparcó.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    for (groupSpot in groupSpots) {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (groupSpot.photoUrl.isNotBlank()) {
-                                    FotoGrupo(
-                                        spot = groupSpot,
-                                        tamano = 64.dp,
-                                        onAmpliar = { fotoAmpliada = it }
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        tituloGroupSpot(groupSpot),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
-                                    if (cocheGrupo.isNotBlank()) {
-                                        Text(
-                                            "Coche: $cocheGrupo",
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                    if (groupSpot.nota.isNotBlank()) {
-                                        Text(
-                                            "Nota: ${groupSpot.nota}",
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                                TextButton(onClick = {
-                                    comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
-                                }) { Text("Ir") }
-                                IconButton(onClick = { spotGrupoAOcultar = groupSpot }) {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        contentDescription = "Eliminar de mi vista"
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Tus aparcamientos se guardan solo en este móvil. " +
@@ -1795,6 +1612,76 @@ class MainActivity : ComponentActivity() {
                         "menú → «Grupo» → «Unirse a un grupo» y escribir este código.",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                // Aparcamientos compartidos por el grupo (antes vivían en Inicio).
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    "Aparcamientos del grupo",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                if (groupSpots.isEmpty() && !cargandoGrupo) {
+                    Text(
+                        "Aún nadie del grupo ha compartido dónde aparcó.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                for (groupSpot in groupSpots) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (groupSpot.photoUrl.isNotBlank()) {
+                                FotoGrupo(
+                                    spot = groupSpot,
+                                    tamano = 64.dp,
+                                    onAmpliar = { fotoAmpliada = it }
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    tituloGroupSpot(groupSpot),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
+                                if (cocheGrupo.isNotBlank()) {
+                                    Text(
+                                        "Coche: $cocheGrupo",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                if (groupSpot.nota.isNotBlank()) {
+                                    Text(
+                                        "Nota: ${groupSpot.nota}",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                            TextButton(onClick = {
+                                comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
+                            }) { Text("Ir") }
+                            IconButton(onClick = { spotGrupoAOcultar = groupSpot }) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "Eliminar de mi vista"
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
