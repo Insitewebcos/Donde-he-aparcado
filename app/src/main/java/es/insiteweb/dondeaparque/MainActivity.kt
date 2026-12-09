@@ -1,6 +1,8 @@
 package es.insiteweb.dondeaparque
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -21,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,16 +37,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -91,6 +101,9 @@ import java.util.Locale
 /** Tiempo máximo esperando un fix GPS antes de usar la última posición conocida. */
 private const val TIMEOUT_MS = 15_000L
 
+/** Pantallas de la app: Inicio y las dos del menú hamburguesa (coches y grupo). */
+private enum class Pantalla { INICIO, COCHES, GRUPO }
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var locationManager: LocationManager
@@ -108,8 +121,6 @@ class MainActivity : ComponentActivity() {
     private var grupo by mutableStateOf<GroupMembership?>(null)
     private var groupSpots by mutableStateOf<List<GroupSpot>>(emptyList())
     private var cargandoGrupo by mutableStateOf(false)
-    private var dialogoCrearGrupo by mutableStateOf(false)
-    private var dialogoUnirseGrupo by mutableStateOf(false)
     private var dialogoSalirGrupo by mutableStateOf(false)
     private var codigoCreado by mutableStateOf<String?>(null)
     // Aparcamiento del grupo pendiente de confirmar su eliminación de la vista.
@@ -122,6 +133,11 @@ class MainActivity : ComponentActivity() {
     private var coches by mutableStateOf<List<Car>>(emptyList())
     private var dialogoCoches by mutableStateOf(false)
     private var cocheABorrar by mutableStateOf<Car?>(null)
+    // Coche que se está editando (null si no hay edición en curso).
+    private var cocheAEditar by mutableStateOf<Car?>(null)
+    // Pantalla visible (Inicio o una de las del menú) y menú hamburguesa.
+    private var pantalla by mutableStateOf(Pantalla.INICIO)
+    private var menuAbierto by mutableStateOf(false)
 
     /** Pide el permiso de ubicación cuando hace falta. */
     private val permisoLauncher = registerForActivityResult(
@@ -621,6 +637,34 @@ class MainActivity : ComponentActivity() {
         mensaje = "Has salido del grupo. Tus aparcamientos locales siguen guardados."
     }
 
+    /** Copia el código del grupo al portapapeles para pegarlo en WhatsApp u otro medio. */
+    private fun copiarCodigoGrupo() {
+        val membership = grupo ?: return
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText("Código de grupo", membership.code)
+        )
+        mensaje = "Código ${membership.code} copiado. Pégalo donde quieras para compartirlo."
+    }
+
+    /** Comparte el código del grupo con otras apps (WhatsApp, correo…). */
+    private fun compartirCodigoGrupo() {
+        val membership = grupo ?: return
+        val texto = "Únete a mi grupo de «Dónde aparqué» con el código ${membership.code}: " +
+            "en la app, abre el menú de arriba a la derecha, «Grupo», «Unirse a un grupo» " +
+            "y escribe este código."
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, texto)
+        }
+        val chooser = Intent.createChooser(intent, "Compartir código del grupo")
+        if (chooser.resolveActivity(packageManager) != null) {
+            startActivity(chooser)
+        } else {
+            mensaje = "No hay ninguna app para compartir el código. Usa «Copiar código»."
+        }
+    }
+
     /**
      * Elimina un aparcamiento del grupo SOLO de la vista de este móvil:
      * se guarda su id en los ocultos del grupo (sigue en el servidor y
@@ -661,6 +705,10 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun PantallaPrincipal() {
+        // El botón «atrás» del sistema vuelve a Inicio desde las pantallas del menú.
+        BackHandler(enabled = pantalla != Pantalla.INICIO) {
+            pantalla = Pantalla.INICIO
+        }
         val scope = rememberCoroutineScope()
         var nota by remember { mutableStateOf("") }
         val actual = spots.firstOrNull()
@@ -669,22 +717,56 @@ class MainActivity : ComponentActivity() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Dónde aparqué") },
+                    title = {
+                        Text(
+                            when (pantalla) {
+                                Pantalla.INICIO -> "Dónde aparqué"
+                                Pantalla.COCHES -> "Mis coches"
+                                Pantalla.GRUPO -> "Grupo"
+                            }
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { menuAbierto = true }) {
+                            Icon(Icons.Filled.Menu, contentDescription = "Menú")
+                        }
+                        DropdownMenu(
+                            expanded = menuAbierto,
+                            onDismissRequest = { menuAbierto = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Añadir Coche") },
+                                onClick = {
+                                    menuAbierto = false
+                                    pantalla = Pantalla.COCHES
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Grupo") },
+                                onClick = {
+                                    menuAbierto = false
+                                    pantalla = Pantalla.GRUPO
+                                }
+                            )
+                        }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.primary,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimary
+                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 )
             }
         ) { padding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.Top
-            ) {
+            when (pantalla) {
+                Pantalla.INICIO -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.Top
+                ) {
                 // Botón principal: guardar dónde aparco (degradado del icono).
                 Button(
                     onClick = { guardarAparcamiento() },
@@ -941,9 +1023,9 @@ class MainActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.height(12.dp))
                         Button(
-                            onClick = { dialogoCoches = true },
+                            onClick = { pantalla = Pantalla.COCHES },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Añadir coche") }
+                        ) { Text("Gestionar coches") }
                     }
                 }
 
@@ -968,12 +1050,12 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
-                                    onClick = { dialogoCrearGrupo = true },
+                                    onClick = { pantalla = Pantalla.GRUPO },
                                     enabled = !cargandoGrupo,
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Crear grupo") }
                                 OutlinedButton(
-                                    onClick = { dialogoUnirseGrupo = true },
+                                    onClick = { pantalla = Pantalla.GRUPO },
                                     enabled = !cargandoGrupo,
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Unirse a un grupo") }
@@ -1084,6 +1166,9 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+                Pantalla.COCHES -> ContenidoCoches(padding)
+                Pantalla.GRUPO -> ContenidoGrupo(padding)
+            }
         }
 
         // Diálogo para elegir el coche y añadir la nota al guardar.
@@ -1169,12 +1254,12 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     if (coches.isEmpty()) {
-                        // Sin coches no se puede guardar: el botón lleva al alta.
+                        // Sin coches no se puede guardar: el botón lleva a la gestión de coches.
                         TextButton(onClick = {
                             dialogoGuardar = false
                             nota = ""
                             fotoPendiente = null
-                            dialogoCoches = true
+                            pantalla = Pantalla.COCHES
                         }) { Text("Dar de alta un coche") }
                     } else {
                         TextButton(onClick = {
@@ -1257,6 +1342,59 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // Editar un coche: nombre y marca con los datos actuales ya puestos.
+        cocheAEditar?.let { coche ->
+            var nombreEditar by remember(coche.id) { mutableStateOf(coche.nombre) }
+            var marcaEditar by remember(coche.id) { mutableStateOf(coche.marca) }
+            AlertDialog(
+                onDismissRequest = { cocheAEditar = null },
+                title = { Text("Editar coche") },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = nombreEditar,
+                            onValueChange = { nombreEditar = it },
+                            label = { Text("Nombre *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = marcaEditar,
+                            onValueChange = { marcaEditar = it },
+                            label = { Text("Marca (opcional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (nombreEditar.isBlank()) {
+                            mensaje = "El nombre del coche es obligatorio."
+                        } else {
+                            val nombreGuardado = nombreEditar.trim()
+                            coches = CarStore.update(
+                                this,
+                                Car(
+                                    id = coche.id,
+                                    nombre = nombreGuardado,
+                                    marca = marcaEditar.trim()
+                                )
+                            )
+                            cocheAEditar = null
+                            mensaje = "Coche $nombreGuardado actualizado."
+                        }
+                    }) { Text("Guardar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { cocheAEditar = null }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
         // Confirmación antes de borrar un coche del registro (las posiciones
         // ya guardadas con ese coche conservan su nombre y su marca).
         cocheABorrar?.let { coche ->
@@ -1306,45 +1444,6 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        // Crear grupo: pide el nombre visible y luego muestra el código para compartir.
-        if (dialogoCrearGrupo) {
-            var nombreCrear by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { dialogoCrearGrupo = false },
-                title = { Text("Crear grupo") },
-                text = {
-                    Column {
-                        Text("¿Con qué nombre te verán los demás del grupo?")
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = nombreCrear,
-                            onValueChange = { nombreCrear = it },
-                            label = { Text("Tu nombre (p. ej. Marcos)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            if (nombreCrear.isBlank()) {
-                                mensaje = "Escribe tu nombre para que el grupo sepa quién aparcó."
-                            } else {
-                                dialogoCrearGrupo = false
-                                crearGrupo(nombreCrear.trim())
-                            }
-                        }
-                    ) { Text("Crear") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { dialogoCrearGrupo = false }) {
-                        Text("Cancelar")
-                    }
-                }
-            )
-        }
-
         // Código creado: se muestra para compartirlo con el grupo.
         codigoCreado?.let { codigo ->
             AlertDialog(
@@ -1359,46 +1458,6 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     TextButton(onClick = { codigoCreado = null }) { Text("Entendido") }
-                }
-            )
-        }
-
-        // Unirse a un grupo: código de 6 caracteres + nombre visible.
-        if (dialogoUnirseGrupo) {
-            var codigoUnirse by remember { mutableStateOf("") }
-            var nombreUnirse by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { dialogoUnirseGrupo = false },
-                title = { Text("Unirse a un grupo") },
-                text = {
-                    Column {
-                        OutlinedTextField(
-                            value = codigoUnirse,
-                            onValueChange = { codigoUnirse = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(6) },
-                            label = { Text("Código del grupo (6 caracteres)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = nombreUnirse,
-                            onValueChange = { nombreUnirse = it },
-                            label = { Text("Tu nombre (p. ej. Marcos)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        dialogoUnirseGrupo = false
-                        unirseGrupo(codigoUnirse, nombreUnirse.trim())
-                    }) { Text("Unirse") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { dialogoUnirseGrupo = false }) {
-                        Text("Cancelar")
-                    }
                 }
             )
         }
@@ -1469,6 +1528,273 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** Enlace para volver a Inicio, común a las pantallas del menú. */
+    @Composable
+    private fun VolverInicio() {
+        TextButton(onClick = { pantalla = Pantalla.INICIO }) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            Spacer(Modifier.width(4.dp))
+            Text("Volver a Inicio")
+        }
+    }
+
+    /** Gestión de coches: lista con edición y borrado, y alta de coches nuevos. */
+    @Composable
+    private fun ContenidoCoches(padding: PaddingValues) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            VolverInicio()
+            mensaje?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Mis coches",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+            if (coches.isEmpty()) {
+                Text(
+                    "Aún no tienes ningún coche dado de alta. " +
+                        "Da de alta al menos uno: al guardar dónde " +
+                        "aparcas tendrás que elegir con qué coche.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else {
+                for (coche in coches) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    coche.nombre,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (coche.marca.isNotBlank()) {
+                                    Text(
+                                        coche.marca,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { cocheAEditar = coche }) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = "Editar coche"
+                                )
+                            }
+                            IconButton(onClick = { cocheABorrar = coche }) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "Borrar coche"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = { dialogoCoches = true },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Añadir coche") }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Al guardar dónde aparcas tendrás que elegir uno de estos coches. " +
+                    "Si borras un coche, las posiciones ya guardadas con él " +
+                    "conservarán su nombre.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+
+    /** Gestión del grupo: datos y código si hay grupo, crear o unirse si no lo hay. */
+    @Composable
+    private fun ContenidoGrupo(padding: PaddingValues) {
+        var nombreCrear by remember { mutableStateOf("") }
+        var codigoUnirse by remember { mutableStateOf("") }
+        var nombreUnirse by remember { mutableStateOf("") }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            VolverInicio()
+            mensaje?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Grupo",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+            val membershipActual = grupo
+            if (membershipActual == null) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "Crear un grupo",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Crea un grupo y comparte su código con quien quieras " +
+                                "que se una. Sin grupo, la app funciona solo en este móvil.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = nombreCrear,
+                            onValueChange = { nombreCrear = it },
+                            label = { Text("Tu nombre (p. ej. Marcos)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                if (nombreCrear.isBlank()) {
+                                    mensaje = "Escribe tu nombre para que el grupo " +
+                                        "sepa quién aparcó."
+                                } else {
+                                    crearGrupo(nombreCrear.trim())
+                                }
+                            },
+                            enabled = !cargandoGrupo,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Crear grupo") }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "Unirse a un grupo",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Si alguien ya ha creado un grupo, escribe su código " +
+                                "de 6 caracteres para entrar.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = codigoUnirse,
+                            onValueChange = {
+                                codigoUnirse = it.uppercase()
+                                    .filter { c -> c.isLetterOrDigit() }.take(6)
+                            },
+                            label = { Text("Código del grupo (6 caracteres)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = nombreUnirse,
+                            onValueChange = { nombreUnirse = it },
+                            label = { Text("Tu nombre (p. ej. Marcos)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { unirseGrupo(codigoUnirse, nombreUnirse.trim()) },
+                            enabled = !cargandoGrupo,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Unirse") }
+                    }
+                }
+            } else {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "Código del grupo",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            membershipActual.code,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Tu nombre en el grupo: ${membershipActual.name}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { copiarCodigoGrupo() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Copiar código")
+                            }
+                            OutlinedButton(
+                                onClick = { compartirCodigoGrupo() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Compartir")
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { actualizarGrupo() },
+                                enabled = !cargandoGrupo,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Actualizar") }
+                            OutlinedButton(
+                                onClick = { dialogoSalirGrupo = true },
+                                enabled = !cargandoGrupo,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Salir del grupo") }
+                        }
+                    }
+                }
+                if (cargandoGrupo) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Pasa el código a quien quieras que se una: en su móvil, " +
+                        "menú → «Grupo» → «Unirse a un grupo» y escribir este código.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         }
     }

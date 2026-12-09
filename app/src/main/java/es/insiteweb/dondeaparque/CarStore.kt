@@ -81,6 +81,13 @@ object CarStore {
         return load(context)
     }
 
+    /** Actualiza un coche (mismo id, nombre y marca nuevos). */
+    fun update(context: Context, car: Car): List<Car> {
+        val actual = load(context).map { if (it.id == car.id) car else it }
+        save(context, actual)
+        return load(context)
+    }
+
     /** Borra un coche por su id. Las posiciones ya guardadas con ese coche
      *  conservan su nombre y marca como texto, así que no se ven afectadas. */
     fun delete(context: Context, id: Long): List<Car> {
