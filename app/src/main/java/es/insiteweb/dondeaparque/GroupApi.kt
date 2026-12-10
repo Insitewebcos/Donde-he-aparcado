@@ -80,7 +80,7 @@ object GroupApi {
             }.toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             checkOk(conn, "subir el aparcamiento al grupo")
-            JSONObject(readBody(conn)).optLong("id", 0)
+            optEpochMillis(JSONObject(readBody(conn)), "id")
         } finally {
             conn.disconnect()
         }
@@ -129,7 +129,7 @@ object GroupApi {
                             name = o.optString("name", ""),
                             latitud = o.optDouble("lat"),
                             longitud = o.optDouble("lng"),
-                            fechaHora = o.optLong("time"),
+                            fechaHora = optEpochMillis(o, "time"),
                             nota = o.optString("note", ""),
                             direccion = o.optString("address", ""),
                             photoUrl = o.optString("photo_url", "").let {
@@ -171,5 +171,22 @@ object GroupApi {
     private fun readBody(conn: HttpURLConnection): String {
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+    }
+
+    /**
+     * El backend ha guardado `time` como texto y a veces lo devuelve como
+     * string; `optLong` en algunos Android devuelve 0 en ese caso.
+     * Acepta número o string con dígitos.
+     */
+    private fun optEpochMillis(o: JSONObject, key: String): Long {
+        if (!o.has(key) || o.isNull(key)) return 0L
+        val value = o.opt(key) ?: return 0L
+        return when (value) {
+            is Number -> value.toLong()
+            is String -> value.trim().toLongOrNull()
+                ?: value.trim().toDoubleOrNull()?.toLong()
+                ?: 0L
+            else -> o.optLong(key, 0L)
+        }
     }
 }

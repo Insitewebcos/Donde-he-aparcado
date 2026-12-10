@@ -110,13 +110,23 @@ def new_code():
     raise RuntimeError("no se pudo generar un código libre")
 
 
+def parse_time(value):
+    """Normaliza el timestamp a milisegundos (int). Acepta int, float o string."""
+    if value is None or value == "":
+        return 0
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return 0
+
+
 def spot_to_dict(row):
     spot = {
         "id": row["id"],
         "name": row["name"],
         "lat": row["lat"],
         "lng": row["lng"],
-        "time": row["time"],
+        "time": parse_time(row["time"]),
         "note": row["note"],
         "address": row["address"],
     }
@@ -311,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                 "name": str(data.get("name") or "")[:200],
                 "lat": lat,
                 "lng": lng,
-                "time": str(data.get("time") or "")[:100],
+                "time": str(parse_time(data.get("time"))),
                 "note": str(data.get("note") or "")[:1000],
                 "address": str(data.get("address") or "")[:500],
                 "car_name": str(data.get("car_name") or "")[:200],

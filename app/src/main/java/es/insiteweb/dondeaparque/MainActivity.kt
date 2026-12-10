@@ -72,7 +72,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,7 +90,6 @@ import androidx.core.content.FileProvider
 import es.insiteweb.dondeaparque.ui.theme.DegradadoPrincipal
 import es.insiteweb.dondeaparque.ui.theme.DondeAparqueTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -101,6 +99,9 @@ import java.util.Locale
 /** Tiempo máximo esperando un fix GPS antes de usar la última posición conocida. */
 private const val TIMEOUT_MS = 15_000L
 
+/** Cada cuánto se refrescan los aparcamientos del grupo con el servidor. */
+private const val REFRESCO_GRUPO_MS = 30_000L
+
 /** Pantallas de la app: Inicio y las dos del menú hamburguesa (coches y grupo). */
 private enum class Pantalla { INICIO, COCHES, GRUPO }
 
@@ -108,6 +109,14 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var locationManager: LocationManager
     private val handler = Handler(Looper.getMainLooper())
+    // Handler propio: el de GPS hace removeCallbacksAndMessages(null).
+    private val handlerGrupo = Handler(Looper.getMainLooper())
+    private val refrescoGrupo = object : Runnable {
+        override fun run() {
+            if (grupo != null) actualizarGrupo(mostrarCarga = false)
+            handlerGrupo.postDelayed(this, REFRESCO_GRUPO_MS)
+        }
+    }
 
     // Estado de la pantalla (lo lee y lo actualiza la UI de Compose).
     private var spots by mutableStateOf<List<Spot>>(emptyList())
@@ -222,7 +231,6 @@ class MainActivity : ComponentActivity() {
         spots = SpotStore.load(this)
         coches = CarStore.load(this)
         grupo = GroupStore.load(this)
-        if (grupo != null) actualizarGrupo()
         // Si ya hay permiso, calcula la distancia con la última posición conocida.
         if (tienePermiso()) {
             actualizarDistanciaConocida()
@@ -232,6 +240,20 @@ class MainActivity : ComponentActivity() {
                 PantallaPrincipal()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (grupo != null) {
+            actualizarGrupo(mostrarCarga = groupSpots.isEmpty())
+        }
+        handlerGrupo.removeCallbacks(refrescoGrupo)
+        handlerGrupo.postDelayed(refrescoGrupo, REFRESCO_GRUPO_MS)
+    }
+
+    override fun onPause() {
+        handlerGrupo.removeCallbacks(refrescoGrupo)
+        super.onPause()
     }
 
     // ------------------------------------------------------------------
@@ -394,9 +416,13 @@ class MainActivity : ComponentActivity() {
                 cocheNombre = coche.nombre,
                 cocheMarca = coche.marca
             )
-            spots = SpotStore.add(this, spot)
-            distanciaActual = null
-            mensaje = "Aparcamiento guardado. Mañana te llevo hasta él desde aquí."
+            val nuevaLista = SpotStore.add(this, spot)
+            runOnUiThread {
+                spots = nuevaLista
+                distanciaActual = null
+                mensaje = "Aparcamiento guardado. Mañana te llevo hasta él desde aquí."
+                onHecho()
+            }
             // Si estamos en un grupo, subirlo también al grupo (en local ya está guardado).
             val membership = grupo
             if (membership != null) {
@@ -413,27 +439,31 @@ class MainActivity : ComponentActivity() {
                         cocheMarca = spot.cocheMarca
                     )
                 )
-                val serverId = subido.getOrNull()
-                if (subido.isFailure || serverId == null) {
-                    mensaje = "Aparcamiento guardado en este móvil, pero no se pudo " +
-                        "subir al grupo. Revisa la conexión y vuelve a guardarlo " +
-                        "o pulsa «Actualizar» en el grupo."
+                val serverId = subido.getOrNull() ?: 0L
+                if (subido.isFailure || serverId <= 0L) {
+                    runOnUiThread {
+                        mensaje = "Aparcamiento guardado en este móvil, pero no se pudo " +
+                            "subir al grupo. Revisa la conexión y vuelve a guardarlo " +
+                            "o pulsa «Actualizar» en el grupo."
+                    }
                 } else {
                     // La foto se sube después, referenciando el spot del servidor.
                     var fotoOk = true
-                    if (foto != null && serverId > 0) {
+                    if (foto != null) {
                         fotoOk = GroupApi.uploadPhoto(
                             membership.code, serverId, PhotoStore.comprimir(foto)
                         ).isSuccess
                     }
                     if (!fotoOk) {
-                        mensaje = "Aparcamiento subido al grupo, pero la foto no se " +
-                            "pudo subir. Se reintentará al actualizar el grupo."
+                        runOnUiThread {
+                            mensaje = "Aparcamiento subido al grupo, pero la foto no se " +
+                                "pudo subir. Se reintentará al actualizar el grupo."
+                        }
                     }
-                    actualizarGrupo()
                 }
+                // Siempre refrescar: si la subida falló a medias, igual hay datos nuevos.
+                actualizarGrupo(mostrarCarga = false)
             }
-            runOnUiThread { onHecho() }
         }.start()
     }
 
@@ -476,20 +506,18 @@ class MainActivity : ComponentActivity() {
      * foto de los locales que están en el servidor pero sin foto. Después de
      * subir algo, refresca la lista del grupo una vez.
      */
-    private fun actualizarGrupo() {
+    private fun actualizarGrupo(mostrarCarga: Boolean = true) {
         val membership = grupo ?: return
-        cargandoGrupo = true
+        if (mostrarCarga) cargandoGrupo = true
         Thread {
             val resultado = GroupApi.fetchSpots(membership.code)
             var subidos = 0
             var fotosSubidas = 0
             var lista = resultado.getOrNull()
             if (lista != null) {
-                val enServidor = lista.associateBy {
-                    Triple(it.latitud, it.longitud, it.fechaHora)
-                }
-                for (local in spots) {
-                    val clave = Triple(local.latitud, local.longitud, local.fechaHora)
+                val enServidor = lista.associateBy { claveSpot(it.latitud, it.longitud, it.fechaHora) }
+                for (local in SpotStore.load(this)) {
+                    val clave = claveSpot(local.latitud, local.longitud, local.fechaHora)
                     val delServidor = enServidor[clave]
                     if (delServidor == null) {
                         val subido = GroupApi.uploadSpot(
@@ -576,6 +604,7 @@ class MainActivity : ComponentActivity() {
                         grupo = membership
                         groupSpots = emptyList()
                         codigoCreado = codigo
+                        actualizarGrupo()
                     }
                     .onFailure {
                         mensaje = "No se pudo crear el grupo. Comprueba la conexión " +
@@ -709,7 +738,6 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = pantalla != Pantalla.INICIO) {
             pantalla = Pantalla.INICIO
         }
-        val scope = rememberCoroutineScope()
         var nota by remember { mutableStateOf("") }
         val actual = spots.firstOrNull()
         val anteriores = spots.drop(1)
@@ -746,6 +774,7 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     menuAbierto = false
                                     pantalla = Pantalla.GRUPO
+                                    if (grupo != null) actualizarGrupo()
                                 }
                             )
                         }
@@ -975,10 +1004,47 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (grupo != null) {
+                    Spacer(Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Aparcamientos del grupo",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { actualizarGrupo() },
+                            enabled = !cargandoGrupo
+                        ) {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Actualizar")
+                        }
+                    }
+                    if (cargandoGrupo) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    ListaAparcamientosGrupo()
+                }
+
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Tus aparcamientos se guardan solo en este móvil. " +
-                        "Se conservan los últimos ${SpotStore.MAX_SPOTS}.",
+                    if (grupo == null) {
+                        "Tus aparcamientos se guardan solo en este móvil. " +
+                            "Se conservan los últimos ${SpotStore.MAX_SPOTS}."
+                    } else {
+                        "Tus aparcamientos se guardan en este móvil y se comparten " +
+                            "con el grupo. Se conservan los últimos ${SpotStore.MAX_SPOTS} en local."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1090,9 +1156,7 @@ class MainActivity : ComponentActivity() {
                                 nota = ""
                                 fotoPendiente = null
                                 // La dirección se resuelve en segundo plano dentro de confirmarGuardado.
-                                scope.launch(Dispatchers.IO) {
-                                    confirmarGuardado(notaGuardada, fotoGuardada, coche) {}
-                                }
+                                confirmarGuardado(notaGuardada, fotoGuardada, coche) {}
                             }
                         }) { Text("Guardar") }
                     }
@@ -1343,6 +1407,74 @@ class MainActivity : ComponentActivity() {
                                 Text("Cerrar")
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Lista de aparcamientos compartidos por el grupo (Inicio y pantalla Grupo). */
+    @Composable
+    private fun ListaAparcamientosGrupo() {
+        if (groupSpots.isEmpty() && !cargandoGrupo) {
+            Text(
+                "Aún nadie del grupo ha compartido dónde aparcó.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            return
+        }
+        for (groupSpot in groupSpots) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (groupSpot.photoUrl.isNotBlank()) {
+                        FotoGrupo(
+                            spot = groupSpot,
+                            tamano = 64.dp,
+                            onAmpliar = { fotoAmpliada = it }
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tituloGroupSpot(groupSpot),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
+                        if (cocheGrupo.isNotBlank()) {
+                            Text(
+                                "Coche: $cocheGrupo",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        if (groupSpot.nota.isNotBlank()) {
+                            Text(
+                                "Nota: ${groupSpot.nota}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    TextButton(onClick = {
+                        comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
+                    }) { Text("Ir") }
+                    IconButton(onClick = { spotGrupoAOcultar = groupSpot }) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "Eliminar de mi vista"
+                        )
                     }
                 }
             }
@@ -1612,7 +1744,7 @@ class MainActivity : ComponentActivity() {
                         "menú → «Grupo» → «Unirse a un grupo» y escribir este código.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                // Aparcamientos compartidos por el grupo (antes vivían en Inicio).
+                // Lista completa también en esta pantalla, para gestionar el grupo.
                 Spacer(Modifier.height(20.dp))
                 Text(
                     "Aparcamientos del grupo",
@@ -1620,68 +1752,7 @@ class MainActivity : ComponentActivity() {
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
-                if (groupSpots.isEmpty() && !cargandoGrupo) {
-                    Text(
-                        "Aún nadie del grupo ha compartido dónde aparcó.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                for (groupSpot in groupSpots) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (groupSpot.photoUrl.isNotBlank()) {
-                                FotoGrupo(
-                                    spot = groupSpot,
-                                    tamano = 64.dp,
-                                    onAmpliar = { fotoAmpliada = it }
-                                )
-                                Spacer(Modifier.width(12.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    tituloGroupSpot(groupSpot),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
-                                if (cocheGrupo.isNotBlank()) {
-                                    Text(
-                                        "Coche: $cocheGrupo",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                                if (groupSpot.nota.isNotBlank()) {
-                                    Text(
-                                        "Nota: ${groupSpot.nota}",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                            TextButton(onClick = {
-                                comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
-                            }) { Text("Ir") }
-                            IconButton(onClick = { spotGrupoAOcultar = groupSpot }) {
-                                Icon(
-                                    Icons.Filled.Delete,
-                                    contentDescription = "Eliminar de mi vista"
-                                )
-                            }
-                        }
-                    }
-                }
+                ListaAparcamientosGrupo()
             }
         }
     }
@@ -1745,6 +1816,15 @@ private fun tituloGroupSpot(spot: GroupSpot): String {
     } else {
         String.format(Locale.US, "%.5f, %.5f", spot.latitud, spot.longitud)
     }
+}
+
+/** Clave de coincidencia local ↔ servidor (coords a ~10 cm para evitar ruido float). */
+private fun claveSpot(latitud: Double, longitud: Double, fechaHora: Long): Triple<Long, Long, Long> {
+    return Triple(
+        (latitud * 1_000_000.0).toLong(),
+        (longitud * 1_000_000.0).toLong(),
+        fechaHora
+    )
 }
 
 /** Fecha y hora en formato dd/MM/yyyy HH:mm. */
