@@ -23,10 +23,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,7 +41,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
@@ -81,7 +82,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -105,6 +105,18 @@ private const val REFRESCO_GRUPO_MS = 30_000L
 /** Pantallas de la app: Inicio y las dos del menú hamburguesa (coches y grupo). */
 private enum class Pantalla { INICIO, COCHES, GRUPO }
 
+/**
+ * Pregunta pendiente: ¿compartir los coches personales con el grupo?
+ * Se hace al crear un grupo, al unirse a uno y en la primera apertura de
+ * la v2.0 estando ya en un grupo. Nunca se mezclan sin preguntar.
+ */
+private data class PreguntaCompartirCoches(
+    val membership: GroupMembership,
+    val personales: List<Car>,
+    val delGrupo: List<Car>,
+    val esCreacion: Boolean
+)
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var locationManager: LocationManager
@@ -113,10 +125,15 @@ class MainActivity : ComponentActivity() {
     private val handlerGrupo = Handler(Looper.getMainLooper())
     private val refrescoGrupo = object : Runnable {
         override fun run() {
-            if (grupo != null) actualizarGrupo(mostrarCarga = false)
+            if (grupo != null) {
+                actualizarGrupo(mostrarCarga = false)
+                sincronizarCochesGrupo()
+            }
             handlerGrupo.postDelayed(this, REFRESCO_GRUPO_MS)
         }
     }
+    // Evita dos sincronizaciones de coches a la vez (cola + descarga).
+    private var sincronizandoCoches = false
 
     // Estado de la pantalla (lo lee y lo actualiza la UI de Compose).
     private var spots by mutableStateOf<List<Spot>>(emptyList())
@@ -138,12 +155,15 @@ class MainActivity : ComponentActivity() {
     private var fotoPendiente by mutableStateOf<Bitmap?>(null)
     private var fotoAmpliada by mutableStateOf<Bitmap?>(null)
     private var fotoCamaraArchivo: File? = null
-    // Coches dados de alta en este móvil.
+    // Coches visibles: los personales sin grupo, o los del grupo (caché
+    // local sincronizada con el servidor) estando en un grupo.
     private var coches by mutableStateOf<List<Car>>(emptyList())
     private var dialogoCoches by mutableStateOf(false)
     private var cocheABorrar by mutableStateOf<Car?>(null)
     // Coche que se está editando (null si no hay edición en curso).
     private var cocheAEditar by mutableStateOf<Car?>(null)
+    // Pregunta de compartir los coches personales con el grupo, si toca.
+    private var preguntaCompartir by mutableStateOf<PreguntaCompartirCoches?>(null)
     // Pantalla visible (Inicio o una de las del menú) y menú hamburguesa.
     private var pantalla by mutableStateOf(Pantalla.INICIO)
     private var menuAbierto by mutableStateOf(false)
@@ -229,8 +249,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         spots = SpotStore.load(this)
-        coches = CarStore.load(this)
         grupo = GroupStore.load(this)
+        // En un grupo, la lista es la del grupo (caché local hasta que
+        // sincronice); sin grupo, los coches personales de siempre.
+        coches = grupo?.let { GroupCarStore.loadCache(this, it.code) }
+            ?: CarStore.load(this)
         // Si ya hay permiso, calcula la distancia con la última posición conocida.
         if (tienePermiso()) {
             actualizarDistanciaConocida()
@@ -246,6 +269,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (grupo != null) {
             actualizarGrupo(mostrarCarga = groupSpots.isEmpty())
+            sincronizarCochesGrupo()
         }
         handlerGrupo.removeCallbacks(refrescoGrupo)
         handlerGrupo.postDelayed(refrescoGrupo, REFRESCO_GRUPO_MS)
@@ -590,6 +614,302 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    // ------------------------------------------------------------------
+    // Coches compartidos del grupo (v2.0)
+    // ------------------------------------------------------------------
+
+    /** True si ya hay un coche visible con ese nombre (sin mayúsculas). */
+    private fun nombreCocheOcupado(nombre: String, excluirId: Long = 0L): Boolean =
+        coches.any { it.id != excluirId && it.nombre.equals(nombre, ignoreCase = true) }
+
+    /**
+     * Alta de coche. Sin grupo, local como siempre. Con grupo, entra en la
+     * lista del grupo (caché local al momento) y se sube en segundo plano;
+     * sin conexión queda en cola y se sube al recuperar red.
+     * Devuelve false si el nombre ya existe (para no cerrar el diálogo).
+     */
+    private fun anadirCoche(nombre: String, marca: String): Boolean {
+        val membership = grupo
+        if (membership == null) {
+            if (nombreCocheOcupado(nombre)) {
+                mensaje = "Ya tienes un coche con ese nombre."
+                return false
+            }
+            coches = CarStore.add(
+                this,
+                Car(id = System.currentTimeMillis(), nombre = nombre, marca = marca)
+            )
+            mensaje = "Coche $nombre dado de alta. Ya puedes guardar la posición."
+            return true
+        }
+        if (nombreCocheOcupado(nombre)) {
+            mensaje = "Ya hay un coche del grupo con ese nombre."
+            return false
+        }
+        // Id temporal negativo hasta que el servidor le dé el suyo.
+        val temporal = Car(
+            id = -System.currentTimeMillis(),
+            nombre = nombre,
+            marca = marca,
+            creadoPor = membership.name,
+            pendiente = true
+        )
+        coches = (coches + temporal).sortedBy { it.nombre.lowercase() }
+        GroupCarStore.saveCache(this, membership.code, coches)
+        GroupCarStore.enqueue(
+            this, membership.code,
+            PendingCarOp("create", temporal.id, nombre, marca)
+        )
+        mensaje = "Coche $nombre dado de alta en el grupo. " +
+            "Ya puedes guardar la posición."
+        sincronizarCochesGrupo()
+        return true
+    }
+
+    /** Edición de coche, local o del grupo según haya grupo o no. */
+    private fun editarCoche(coche: Car, nombre: String, marca: String): Boolean {
+        val membership = grupo
+        if (nombreCocheOcupado(nombre, excluirId = coche.id)) {
+            mensaje = if (membership == null) {
+                "Ya tienes un coche con ese nombre."
+            } else {
+                "Ya hay un coche del grupo con ese nombre."
+            }
+            return false
+        }
+        if (membership == null) {
+            coches = CarStore.update(this, coche.copy(nombre = nombre, marca = marca))
+        } else {
+            coches = coches.map {
+                if (it.id == coche.id) it.copy(nombre = nombre, marca = marca) else it
+            }.sortedBy { it.nombre.lowercase() }
+            GroupCarStore.saveCache(this, membership.code, coches)
+            if (coche.id < 0) {
+                // Aún no subió: se corrige el alta en cola, sin operación nueva.
+                val cola = GroupCarStore.loadQueue(this, membership.code).map { op ->
+                    if (op.tipo == "create" && op.carId == coche.id) {
+                        op.copy(nombre = nombre, marca = marca)
+                    } else {
+                        op
+                    }
+                }
+                GroupCarStore.saveQueue(this, membership.code, cola)
+            } else {
+                GroupCarStore.enqueue(
+                    this, membership.code,
+                    PendingCarOp("update", coche.id, nombre, marca)
+                )
+            }
+            sincronizarCochesGrupo()
+        }
+        mensaje = "Coche $nombre actualizado."
+        return true
+    }
+
+    /**
+     * Borrado de coche. En el grupo desaparece para todos (cualquiera puede
+     * borrar); las posiciones ya guardadas conservan nombre y marca.
+     */
+    private fun borrarCoche(coche: Car) {
+        val membership = grupo
+        if (membership == null) {
+            coches = CarStore.delete(this, coche.id)
+            mensaje = "Coche borrado."
+            return
+        }
+        coches = coches.filter { it.id != coche.id }
+        GroupCarStore.saveCache(this, membership.code, coches)
+        if (coche.id < 0) {
+            // Nunca llegó al servidor: basta quitar su alta de la cola.
+            val cola = GroupCarStore.loadQueue(this, membership.code)
+                .filter { !(it.tipo == "create" && it.carId == coche.id) }
+            GroupCarStore.saveQueue(this, membership.code, cola)
+        } else {
+            GroupCarStore.enqueue(
+                this, membership.code,
+                PendingCarOp("delete", coche.id)
+            )
+            sincronizarCochesGrupo()
+        }
+        mensaje = "Coche borrado del grupo."
+    }
+
+    /**
+     * Sube las operaciones de coches en cola y descarga la lista del grupo.
+     * Sin conexión (o con el backend antiguo, sin coches) la caché y la cola
+     * quedan como están y se reintenta en la próxima sincronización.
+     * En la primera sincronización con éxito estando ya en un grupo, si hay
+     * coches personales y aún no se resolvió, pregunta si compartirlos.
+     */
+    private fun sincronizarCochesGrupo() {
+        val membership = grupo ?: return
+        if (sincronizandoCoches) return
+        sincronizandoCoches = true
+        Thread {
+            var cola = GroupCarStore.loadQueue(this, membership.code)
+            // 1) Subir la cola en orden. Si algo falla, se para y queda
+            //    para la próxima vez (el orden importa: alta antes que edición).
+            val restantes = mutableListOf<PendingCarOp>()
+            var bloqueado = false
+            var indice = 0
+            while (indice < cola.size) {
+                val op = cola[indice]
+                indice++
+                if (bloqueado) {
+                    restantes.add(op)
+                    continue
+                }
+                val ok = when (op.tipo) {
+                    "create" -> {
+                        val creado = GroupApi.createCar(
+                            membership.code, op.nombre, op.marca, membership.name
+                        ).getOrNull()
+                        if (creado != null) {
+                            // Las operaciones siguientes sobre el id temporal
+                            // pasan a apuntar al id del servidor.
+                            cola = cola.map {
+                                if (it.carId == op.carId && it !== op) {
+                                    it.copy(carId = creado.id)
+                                } else {
+                                    it
+                                }
+                            }
+                            // Y también las ya apartadas en esta pasada.
+                            for (i in restantes.indices) {
+                                if (restantes[i].carId == op.carId) {
+                                    restantes[i] = restantes[i].copy(carId = creado.id)
+                                }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    "update" -> {
+                        if (op.carId <= 0) {
+                            false
+                        } else {
+                            val resultado = GroupApi.updateCar(
+                                membership.code, op.carId, op.nombre, op.marca
+                            )
+                            // Si otro miembro ya puso ese nombre, la edición
+                            // se descarta (manda la lista del servidor) en
+                            // vez de bloquear la cola para siempre.
+                            resultado.isSuccess ||
+                                resultado.exceptionOrNull()?.message
+                                    ?.contains("Ya hay un coche") == true
+                        }
+                    }
+                    "delete" -> op.carId > 0 && GroupApi.deleteCar(
+                        membership.code, op.carId
+                    ).isSuccess
+                    else -> true // Operación desconocida: se descarta.
+                }
+                if (!ok) {
+                    bloqueado = true
+                    restantes.add(op)
+                }
+            }
+            // Si mientras tanto se salió del grupo, no resucitar su cola.
+            if (GroupStore.load(this)?.code != membership.code) {
+                runOnUiThread { sincronizandoCoches = false }
+                return@Thread
+            }
+            GroupCarStore.saveQueue(this, membership.code, restantes)
+
+            // 2) Descargar la lista del grupo y refrescar la caché.
+            val descargados = GroupApi.fetchCars(membership.code).getOrNull()
+            runOnUiThread {
+                sincronizandoCoches = false
+                // Si mientras tanto se salió o se cambió de grupo, no tocar nada.
+                if (grupo?.code != membership.code) return@runOnUiThread
+                if (descargados != null) {
+                    // Los altas aún en cola se siguen viendo, marcados pendientes.
+                    val pendientes = GroupCarStore.loadCache(this, membership.code)
+                        .filter { it.pendiente }
+                    val lista = (descargados + pendientes)
+                        .distinctBy { it.id }
+                        .sortedBy { it.nombre.lowercase() }
+                    coches = lista
+                    GroupCarStore.saveCache(this, membership.code, lista)
+                    // Migración v2.0: primera vez en este grupo con coches
+                    // personales, se pregunta antes de compartirlos.
+                    if (!GroupCarStore.migrationDone(this, membership.code) &&
+                        preguntaCompartir == null
+                    ) {
+                        val personales = CarStore.load(this)
+                        if (personales.isEmpty()) {
+                            GroupCarStore.setMigrationDone(this, membership.code)
+                        } else {
+                            preguntaCompartir = PreguntaCompartirCoches(
+                                membership, personales, descargados, esCreacion = false
+                            )
+                        }
+                    }
+                    // Si entraron operaciones en cola mientras sincronizaba
+                    // (p. ej. al responder compartir), se suben ahora.
+                    if (GroupCarStore.loadQueue(this, membership.code).size >
+                        restantes.size
+                    ) {
+                        sincronizarCochesGrupo()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * Respuesta a «¿compartir tus coches con el grupo?»: si acepta, los
+     * personales que no dupliquen un nombre del grupo entran en cola de
+     * subida; los duplicados se quedan fuera y se avisa. Si no acepta, los
+     * personales quedan guardados en el móvil, sin mezclar.
+     */
+    private fun responderCompartirCoches(pregunta: PreguntaCompartirCoches, compartir: Boolean) {
+        preguntaCompartir = null
+        GroupCarStore.setMigrationDone(this, pregunta.membership.code)
+        if (!compartir) {
+            mensaje = "Tus coches quedan solo en este móvil. " +
+                "En «Mis coches» ves los del grupo."
+            return
+        }
+        val nombresGrupo = pregunta.delGrupo.map { it.nombre.lowercase() }.toSet()
+        val aCompartir = pregunta.personales.filter {
+            it.nombre.lowercase() !in nombresGrupo
+        }
+        val duplicados = pregunta.personales.size - aCompartir.size
+        val ahora = System.currentTimeMillis()
+        val temporales = aCompartir.mapIndexed { i, personal ->
+            Car(
+                id = -(ahora + i),
+                nombre = personal.nombre,
+                marca = personal.marca,
+                creadoPor = pregunta.membership.name,
+                pendiente = true
+            )
+        }
+        if (grupo?.code == pregunta.membership.code) {
+            coches = (coches + temporales)
+                .distinctBy { it.nombre.lowercase() }
+                .sortedBy { it.nombre.lowercase() }
+            GroupCarStore.saveCache(this, pregunta.membership.code, coches)
+        }
+        for (temporal in temporales) {
+            GroupCarStore.enqueue(
+                this, pregunta.membership.code,
+                PendingCarOp("create", temporal.id, temporal.nombre, temporal.marca)
+            )
+        }
+        mensaje = when {
+            aCompartir.isEmpty() ->
+                "Tus coches ya estaban en el grupo; no se ha duplicado ninguno."
+            duplicados > 0 ->
+                "Coches compartidos con el grupo. $duplicados ya existían " +
+                    "con ese nombre y no se han duplicado."
+            else -> "Coches compartidos con el grupo."
+        }
+        sincronizarCochesGrupo()
+    }
+
     /** Pide un código nuevo al backend y entra en ese grupo con el nombre visible dado. */
     private fun crearGrupo(nombre: String) {
         cargandoGrupo = true
@@ -600,11 +920,24 @@ class MainActivity : ComponentActivity() {
                 resultado
                     .onSuccess { codigo ->
                         val membership = GroupMembership(codigo, nombre)
+                        val personales = CarStore.load(this)
                         GroupStore.save(this, membership)
                         grupo = membership
                         groupSpots = emptyList()
                         codigoCreado = codigo
+                        // Grupo nuevo: su lista de coches empieza vacía.
+                        coches = emptyList()
+                        GroupCarStore.saveCache(this, codigo, emptyList())
+                        if (personales.isEmpty()) {
+                            GroupCarStore.setMigrationDone(this, codigo)
+                        } else {
+                            // Se pregunta antes de compartir los coches propios.
+                            preguntaCompartir = PreguntaCompartirCoches(
+                                membership, personales, emptyList(), esCreacion = true
+                            )
+                        }
                         actualizarGrupo()
+                        sincronizarCochesGrupo()
                     }
                     .onFailure {
                         mensaje = "No se pudo crear el grupo. Comprueba la conexión " +
@@ -628,6 +961,13 @@ class MainActivity : ComponentActivity() {
         cargandoGrupo = true
         Thread {
             val resultado = GroupApi.groupExists(codigoLimpio)
+            // Coches que ya tiene el grupo (null si no se pudieron cargar:
+            // se entra igual y sincronizan después).
+            val cochesGrupo = if (resultado.getOrNull() == true) {
+                GroupApi.fetchCars(codigoLimpio).getOrNull()
+            } else {
+                null
+            }
             runOnUiThread {
                 cargandoGrupo = false
                 resultado
@@ -637,11 +977,30 @@ class MainActivity : ComponentActivity() {
                                 "Revísalo o pide a quien creó el grupo que te lo confirme."
                         } else {
                             val membership = GroupMembership(codigoLimpio, nombre)
+                            val personales = CarStore.load(this)
                             GroupStore.save(this, membership)
                             grupo = membership
                             groupSpots = emptyList()
+                            // La lista visible pasa a ser la del grupo.
+                            coches = cochesGrupo
+                                ?: GroupCarStore.loadCache(this, codigoLimpio)
+                            if (cochesGrupo != null) {
+                                GroupCarStore.saveCache(this, codigoLimpio, cochesGrupo)
+                            }
                             mensaje = "Te has unido al grupo $codigoLimpio."
+                            if (personales.isEmpty()) {
+                                GroupCarStore.setMigrationDone(this, codigoLimpio)
+                            } else if (cochesGrupo != null) {
+                                // Se pregunta antes de mezclar los coches propios.
+                                preguntaCompartir = PreguntaCompartirCoches(
+                                    membership, personales, cochesGrupo,
+                                    esCreacion = false
+                                )
+                            }
+                            // Si no se pudieron cargar los coches, la pregunta
+                            // queda para la primera sincronización con éxito.
                             actualizarGrupo()
+                            sincronizarCochesGrupo()
                         }
                     }
                     .onFailure {
@@ -652,18 +1011,36 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    /** Sale del grupo (los aparcamientos locales no se tocan). */
+    /**
+     * Sale del grupo (los aparcamientos locales no se tocan). De los coches
+     * del grupo se queda una copia local sin sincronizar, mezclada con los
+     * personales que hubiera; el grupo conserva los suyos para los demás.
+     */
     private fun salirGrupo() {
         val membership = grupo
         if (membership != null) {
             // Al salir se olvidan los aparcamientos ocultados de ese grupo:
             // si se vuelve a entrar, se ven todos de nuevo.
             HiddenGroupSpots.clear(this, membership.code)
+            val personales = CarStore.load(this)
+            val nombresPersonales = personales.map { it.nombre.lowercase() }.toSet()
+            val ahora = System.currentTimeMillis()
+            val copia = GroupCarStore.loadCache(this, membership.code)
+                .filter { it.nombre.lowercase() !in nombresPersonales }
+                .mapIndexed { i, coche ->
+                    Car(id = ahora + i, nombre = coche.nombre, marca = coche.marca)
+                }
+            val mezclados = (personales + copia)
+                .sortedBy { it.nombre.lowercase() }
+            CarStore.save(this, mezclados)
+            coches = mezclados
+            GroupCarStore.clear(this, membership.code)
         }
         GroupStore.clear(this)
         grupo = null
         groupSpots = emptyList()
-        mensaje = "Has salido del grupo. Tus aparcamientos locales siguen guardados."
+        mensaje = "Has salido del grupo. Tus aparcamientos y tus coches " +
+            "siguen guardados en este móvil."
     }
 
     /** Copia el código del grupo al portapapeles para pegarlo en WhatsApp u otro medio. */
@@ -767,6 +1144,8 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     menuAbierto = false
                                     pantalla = Pantalla.COCHES
+                                    // Al abrir «Mis coches», lista del grupo al día.
+                                    if (grupo != null) sincronizarCochesGrupo()
                                 }
                             )
                             DropdownMenuItem(
@@ -863,6 +1242,13 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(8.dp))
                     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
+                            if (actual.foto.isNotBlank()) {
+                                FotoLocal(
+                                    spot = actual,
+                                    onAmpliar = { fotoAmpliada = it }
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
                             Text(
                                 tituloSpot(actual),
                                 style = MaterialTheme.typography.titleLarge,
@@ -886,14 +1272,6 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Nota: ${actual.nota}",
                                     style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                            if (actual.foto.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
-                                FotoLocal(
-                                    spot = actual,
-                                    tamano = 96.dp,
-                                    onAmpliar = { fotoAmpliada = it }
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
@@ -951,53 +1329,45 @@ class MainActivity : ComponentActivity() {
                                     .fillMaxWidth()
                                     .padding(bottom = 8.dp)
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(12.dp)
                                 ) {
                                     if (spot.foto.isNotBlank()) {
                                         FotoLocal(
                                             spot = spot,
-                                            tamano = 64.dp,
                                             onAmpliar = { fotoAmpliada = it }
                                         )
-                                        Spacer(Modifier.width(12.dp))
+                                        Spacer(Modifier.height(12.dp))
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        tituloSpot(spot),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        formatearFecha(spot.fechaHora),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    val cocheHistorial = textoCoche(spot.cocheNombre, spot.cocheMarca)
+                                    if (cocheHistorial.isNotBlank()) {
                                         Text(
-                                            tituloSpot(spot),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            formatearFecha(spot.fechaHora),
+                                            "Coche: $cocheHistorial",
                                             style = MaterialTheme.typography.bodyMedium
                                         )
-                                        val cocheHistorial = textoCoche(spot.cocheNombre, spot.cocheMarca)
-                                        if (cocheHistorial.isNotBlank()) {
-                                            Text(
-                                                "Coche: $cocheHistorial",
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
-                                        if (spot.nota.isNotBlank()) {
-                                            Text(
-                                                "Nota: ${spot.nota}",
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
                                     }
-                                    TextButton(onClick = { comoLlegar(spot) }) {
-                                        Text("Ir")
-                                    }
-                                    IconButton(onClick = { borrarDelHistorial(spot.id) }) {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = "Borrar"
+                                    if (spot.nota.isNotBlank()) {
+                                        Text(
+                                            "Nota: ${spot.nota}",
+                                            style = MaterialTheme.typography.bodyMedium
                                         )
                                     }
+                                    Spacer(Modifier.height(12.dp))
+                                    BotonesIrEliminar(
+                                        onIr = { comoLlegar(spot) },
+                                        onEliminar = { borrarDelHistorial(spot.id) }
+                                    )
                                 }
                             }
                         }
@@ -1199,19 +1569,8 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = {
                         if (nombreCoche.isBlank()) {
                             mensaje = "El nombre del coche es obligatorio."
-                        } else {
-                            val nombreGuardado = nombreCoche.trim()
-                            coches = CarStore.add(
-                                this,
-                                Car(
-                                    id = System.currentTimeMillis(),
-                                    nombre = nombreGuardado,
-                                    marca = marcaCoche.trim()
-                                )
-                            )
+                        } else if (anadirCoche(nombreCoche.trim(), marcaCoche.trim())) {
                             dialogoCoches = false
-                            mensaje = "Coche $nombreGuardado dado de alta. " +
-                                "Ya puedes guardar la posición."
                         }
                     }) { Text("Guardar") }
                 },
@@ -1253,18 +1612,8 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = {
                         if (nombreEditar.isBlank()) {
                             mensaje = "El nombre del coche es obligatorio."
-                        } else {
-                            val nombreGuardado = nombreEditar.trim()
-                            coches = CarStore.update(
-                                this,
-                                Car(
-                                    id = coche.id,
-                                    nombre = nombreGuardado,
-                                    marca = marcaEditar.trim()
-                                )
-                            )
+                        } else if (editarCoche(coche, nombreEditar.trim(), marcaEditar.trim())) {
                             cocheAEditar = null
-                            mensaje = "Coche $nombreGuardado actualizado."
                         }
                     }) { Text("Guardar") }
                 },
@@ -1277,24 +1626,32 @@ class MainActivity : ComponentActivity() {
         }
 
         // Confirmación antes de borrar un coche del registro (las posiciones
-        // ya guardadas con ese coche conservan su nombre y su marca).
+        // ya guardadas con ese coche conservan su nombre y su marca). En el
+        // grupo, el borrado es para todos y se avisa de ello.
         cocheABorrar?.let { coche ->
             AlertDialog(
                 onDismissRequest = { cocheABorrar = null },
                 title = { Text("Borrar coche") },
                 text = {
                     Text(
-                        "¿Seguro que quieres borrar el coche " +
-                            "${textoCoche(coche.nombre, coche.marca)}? " +
-                            "Las posiciones ya guardadas con este coche " +
-                            "conservarán su nombre."
+                        if (grupo == null) {
+                            "¿Seguro que quieres borrar el coche " +
+                                "${textoCoche(coche.nombre, coche.marca)}? " +
+                                "Las posiciones ya guardadas con este coche " +
+                                "conservarán su nombre."
+                        } else {
+                            "¿Seguro que quieres borrar el coche " +
+                                "${textoCoche(coche.nombre, coche.marca)}? " +
+                                "Este coche desaparecerá para todo el grupo. " +
+                                "Las posiciones ya guardadas con este coche " +
+                                "conservarán su nombre."
+                        }
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         cocheABorrar = null
-                        coches = CarStore.delete(this, coche.id)
-                        mensaje = "Coche borrado."
+                        borrarCoche(coche)
                     }) { Text("Borrar") }
                 },
                 dismissButton = {
@@ -1343,13 +1700,66 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // ¿Compartir los coches personales con el grupo? Se pregunta al
+        // crear un grupo, al unirse a uno y en la primera apertura de la
+        // v2.0 estando ya en un grupo. Nunca se mezclan sin preguntar.
+        preguntaCompartir?.let { pregunta ->
+            val nombresGrupo = pregunta.delGrupo.map { it.nombre.lowercase() }.toSet()
+            val duplicados = pregunta.personales.filter {
+                it.nombre.lowercase() in nombresGrupo
+            }
+            AlertDialog(
+                onDismissRequest = { responderCompartirCoches(pregunta, false) },
+                title = { Text("Coches del grupo") },
+                text = {
+                    Column {
+                        Text(
+                            if (pregunta.esCreacion) {
+                                "¿Compartir tus ${pregunta.personales.size} coches " +
+                                    "con el grupo? Quien se una los verá y podrá " +
+                                    "usarlos al aparcar."
+                            } else {
+                                "El grupo tiene ${pregunta.delGrupo.size} coches. " +
+                                    "¿Añadir también tus ${pregunta.personales.size} " +
+                                    "coches al grupo? Los verá todo el grupo."
+                            }
+                        )
+                        if (duplicados.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Ya hay en el grupo un coche llamado " +
+                                    duplicados.joinToString(", ") { "«${it.nombre}»" } +
+                                    ": ese no se duplicará."
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Si no los compartes, quedan guardados solo en " +
+                                "este móvil y en «Mis coches» verás los del grupo."
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { responderCompartirCoches(pregunta, true) }) {
+                        Text("Compartir")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { responderCompartirCoches(pregunta, false) }) {
+                        Text("No compartir")
+                    }
+                }
+            )
+        }
+
         // Confirmación antes de salir del grupo.
         if (dialogoSalirGrupo) {
             AlertDialog(
                 onDismissRequest = { dialogoSalirGrupo = false },
                 title = { Text("Salir del grupo") },
                 text = { Text("¿Seguro que quieres salir del grupo? Tus aparcamientos " +
-                    "locales seguirán guardados en este móvil.") },
+                    "locales seguirán guardados en este móvil y te quedarás " +
+                    "una copia de los coches del grupo.") },
                 confirmButton = {
                     TextButton(onClick = {
                         dialogoSalirGrupo = false
@@ -1429,53 +1839,47 @@ class MainActivity : ComponentActivity() {
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(12.dp)
                 ) {
                     if (groupSpot.photoUrl.isNotBlank()) {
                         FotoGrupo(
                             spot = groupSpot,
-                            tamano = 64.dp,
                             onAmpliar = { fotoAmpliada = it }
                         )
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.height(12.dp))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        tituloGroupSpot(groupSpot),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
+                    if (cocheGrupo.isNotBlank()) {
                         Text(
-                            tituloGroupSpot(groupSpot),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "${groupSpot.name} · ${formatearFecha(groupSpot.fechaHora)}",
+                            "Coche: $cocheGrupo",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
-                        if (cocheGrupo.isNotBlank()) {
-                            Text(
-                                "Coche: $cocheGrupo",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        if (groupSpot.nota.isNotBlank()) {
-                            Text(
-                                "Nota: ${groupSpot.nota}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
                     }
-                    TextButton(onClick = {
-                        comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
-                    }) { Text("Ir") }
-                    IconButton(onClick = { spotGrupoAOcultar = groupSpot }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Eliminar de mi vista"
+                    if (groupSpot.nota.isNotBlank()) {
+                        Text(
+                            "Nota: ${groupSpot.nota}",
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
+                    BotonesIrEliminar(
+                        onIr = {
+                            comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
+                        },
+                        onEliminar = { spotGrupoAOcultar = groupSpot }
+                    )
                 }
             }
         }
@@ -1512,6 +1916,16 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (grupo == null) {
+                    "Estos coches están solo en este móvil."
+                } else {
+                    "Estos coches son del grupo: los ve todo el grupo y " +
+                        "los cambios se comparten."
+                },
+                style = MaterialTheme.typography.bodyMedium
+            )
             Spacer(Modifier.height(8.dp))
             if (coches.isEmpty()) {
                 Text(
@@ -1543,6 +1957,18 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         coche.marca,
                                         style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                if (grupo != null && coche.creadoPor.isNotBlank()) {
+                                    Text(
+                                        "Añadido por ${coche.creadoPor}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                if (coche.pendiente) {
+                                    Text(
+                                        "Pendiente de subir al grupo",
+                                        style = MaterialTheme.typography.bodySmall
                                     )
                                 }
                             }
@@ -1758,37 +2184,81 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Miniatura de una foto cargada (o nada si aún no está lista). */
+/**
+ * Foto de una tarjeta de aparcamiento a todo el ancho (proporción 16:10,
+ * recortada sin deformar; al pulsarla se amplía). Mientras carga deja un
+ * hueco del mismo tamaño para que la tarjeta no salte; sin foto, el
+ * llamante no la pinta y no queda hueco.
+ */
 @Composable
-private fun MiniaturaFoto(bitmap: Bitmap?, tamano: Dp, onAmpliar: (Bitmap) -> Unit) {
-    bitmap?.let {
+private fun FotoTarjeta(bitmap: Bitmap?, onAmpliar: (Bitmap) -> Unit) {
+    val forma = RoundedCornerShape(12.dp)
+    if (bitmap == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .clip(forma)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        )
+    } else {
         Image(
-            bitmap = it.asImageBitmap(),
+            bitmap = bitmap.asImageBitmap(),
             contentDescription = "Foto del aparcamiento",
             modifier = Modifier
-                .size(tamano)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onAmpliar(it) },
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .clip(forma)
+                .clickable { onAmpliar(bitmap) },
             contentScale = ContentScale.Crop
         )
     }
 }
 
-/** Miniatura de la foto de un aparcamiento propio (se lee del almacenamiento privado). */
+/**
+ * Fila de acciones de una tarjeta de aparcamiento, bajo la dirección y la
+ * nota: «Ir» y «Eliminar», los dos como botones a partes iguales.
+ */
 @Composable
-private fun FotoLocal(spot: Spot, tamano: Dp, onAmpliar: (Bitmap) -> Unit) {
+private fun BotonesIrEliminar(onIr: () -> Unit, onEliminar: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Button(
+            onClick = onIr,
+            modifier = Modifier.weight(1f).height(48.dp)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Ir")
+        }
+        OutlinedButton(
+            onClick = onEliminar,
+            modifier = Modifier.weight(1f).height(48.dp)
+        ) {
+            Icon(Icons.Filled.Delete, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Eliminar")
+        }
+    }
+}
+
+/** Foto grande de un aparcamiento propio (se lee del almacenamiento privado). */
+@Composable
+private fun FotoLocal(spot: Spot, onAmpliar: (Bitmap) -> Unit) {
     if (spot.foto.isBlank()) return
     val context = LocalContext.current
     var bitmap by remember(spot.id, spot.foto) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(spot.id, spot.foto) {
-        bitmap = withContext(Dispatchers.IO) { PhotoStore.loadBitmap(context, spot.id, 512) }
+        bitmap = withContext(Dispatchers.IO) { PhotoStore.loadBitmap(context, spot.id, 1024) }
     }
-    MiniaturaFoto(bitmap, tamano, onAmpliar)
+    FotoTarjeta(bitmap, onAmpliar)
 }
 
-/** Miniatura de la foto de un aparcamiento del grupo (caché en disco o descarga). */
+/** Foto grande de un aparcamiento del grupo (caché en disco o descarga). */
 @Composable
-private fun FotoGrupo(spot: GroupSpot, tamano: Dp, onAmpliar: (Bitmap) -> Unit) {
+private fun FotoGrupo(spot: GroupSpot, onAmpliar: (Bitmap) -> Unit) {
     if (spot.photoUrl.isBlank()) return
     val context = LocalContext.current
     var bitmap by remember(spot.photoUrl) { mutableStateOf<Bitmap?>(null) }
@@ -1797,7 +2267,7 @@ private fun FotoGrupo(spot: GroupSpot, tamano: Dp, onAmpliar: (Bitmap) -> Unit) 
             PhotoStore.loadGroupPhoto(context, spot.id, spot.photoUrl)
         }
     }
-    MiniaturaFoto(bitmap, tamano, onAmpliar)
+    FotoTarjeta(bitmap, onAmpliar)
 }
 
 /** Dirección legible del punto, o coordenadas si no hay dirección. */

@@ -8,14 +8,20 @@ import org.json.JSONObject
 /**
  * Un coche dado de alta por el usuario.
  *
- * @param id identificador único (milisegundos de creación)
+ * @param id identificador único: en local, milisegundos de creación; en el
+ *           grupo, el id del servidor (negativo mientras el alta está
+ *           pendiente de subir)
  * @param nombre nombre del coche, obligatorio (p. ej. «El pequeño»)
  * @param marca marca del coche, opcional (p. ej. «Seat»)
+ * @param creadoPor nombre de quien lo dio de alta en el grupo ("" en local)
+ * @param pendiente true si el alta aún no se ha podido subir al grupo
  */
 data class Car(
     val id: Long,
     val nombre: String,
-    val marca: String = ""
+    val marca: String = "",
+    val creadoPor: String = "",
+    val pendiente: Boolean = false
 )
 
 /** Texto visible de un coche: «Nombre (Marca)» o «Nombre» si no hay marca. */

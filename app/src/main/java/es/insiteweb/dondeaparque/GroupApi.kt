@@ -146,6 +146,101 @@ object GroupApi {
         }
     }
 
+    /** GET /api/groups/{code}/cars → coches del grupo, ordenados por nombre. */
+    fun fetchCars(code: String): Result<List<Car>> = runCatching {
+        val conn = openConnection("$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/cars", "GET")
+        try {
+            checkOk(conn, "cargar los coches del grupo")
+            val array: JSONArray = JSONObject(readBody(conn)).optJSONArray("cars") ?: JSONArray()
+            buildList {
+                for (i in 0 until array.length()) {
+                    add(carFromJson(array.getJSONObject(i)))
+                }
+            }.sortedBy { it.nombre.lowercase() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * POST /api/groups/{code}/cars: da de alta un coche en el grupo.
+     * Si el nombre ya existe (409), devuelve el coche que ya había:
+     * para la migración y las subidas en cola, el resultado es el mismo.
+     */
+    fun createCar(code: String, nombre: String, marca: String, creadoPor: String): Result<Car> =
+        runCatching {
+            val conn = openConnection("$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/cars", "POST")
+            try {
+                val body = JSONObject().apply {
+                    put("name", nombre)
+                    put("brand", marca)
+                    put("created_by", creadoPor)
+                }.toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val respuesta = JSONObject(readBody(conn))
+                when (status) {
+                    HttpURLConnection.HTTP_CREATED -> carFromJson(respuesta)
+                    HttpURLConnection.HTTP_CONFLICT ->
+                        carFromJson(respuesta.getJSONObject("car"))
+                    else -> error("No se pudo dar de alta el coche en el grupo (código $status).")
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+    /** PUT /api/groups/{code}/cars/{id}: edita nombre y marca de un coche del grupo. */
+    fun updateCar(code: String, carId: Long, nombre: String, marca: String): Result<Car> =
+        runCatching {
+            val conn = openConnection(
+                "$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/cars/$carId", "PUT"
+            )
+            try {
+                val body = JSONObject().apply {
+                    put("name", nombre)
+                    put("brand", marca)
+                }.toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                when (status) {
+                    HttpURLConnection.HTTP_OK -> carFromJson(JSONObject(readBody(conn)))
+                    HttpURLConnection.HTTP_CONFLICT ->
+                        error("Ya hay un coche del grupo con ese nombre.")
+                    else -> error("No se pudo editar el coche del grupo (código $status).")
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+    /**
+     * DELETE /api/groups/{code}/cars/{id}: borra un coche del grupo para todos.
+     * Si ya no existe (404), también es éxito: otro miembro lo borró antes.
+     */
+    fun deleteCar(code: String, carId: Long): Result<Unit> = runCatching {
+        val conn = openConnection(
+            "$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/cars/$carId", "DELETE"
+        )
+        try {
+            val status = conn.responseCode
+            if (status != HttpURLConnection.HTTP_OK &&
+                status != HttpURLConnection.HTTP_NOT_FOUND
+            ) {
+                error("No se pudo borrar el coche del grupo (código $status).")
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun carFromJson(o: JSONObject): Car = Car(
+        id = o.optLong("id", 0),
+        nombre = o.optString("name", ""),
+        marca = o.optString("brand", ""),
+        creadoPor = o.optString("created_by", "")
+    )
+
     private fun openConnection(
         url: String,
         method: String,
@@ -157,7 +252,7 @@ object GroupApi {
             readTimeout = TIMEOUT_MS
             setRequestProperty("Content-Type", contentType)
             setRequestProperty("Accept", "application/json")
-            if (method == "POST") doOutput = true
+            if (method == "POST" || method == "PUT") doOutput = true
         }
     }
 

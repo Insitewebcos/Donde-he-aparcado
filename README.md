@@ -3,6 +3,21 @@
 App nativa de Android para guardar las coordenadas GPS de donde aparcas el
 coche y volver a por él al día siguiente sin olvidar dónde lo dejaste.
 
+**Versión 2.0 (14/12/2026):** coches compartidos del grupo: estando en un
+grupo, la lista de coches es del grupo y la ve todo el mundo; altas,
+ediciones y borrados se propagan (cualquiera puede borrar, con aviso de que
+desaparece para todo el grupo). Al crear un grupo o unirse a uno teniendo
+coches propios, la app pregunta si compartirlos, sin mezclar directamente y
+sin duplicar nombres que ya existan en el grupo. Al salir del grupo, el
+móvil se queda una copia local de los coches. Sin conexión, los cambios
+quedan en cola y se suben al recuperar red. Backend con tabla y endpoints
+de coches (`/api/groups/{code}/cars`); requiere redeploy del backend en
+Coolify (sin tocar el volumen) para que la sincronización funcione; los
+clientes antiguos siguen funcionando contra el backend nuevo.
+
+**Versión 1.9 (10/12/2026):** las posiciones del grupo se ven en Inicio y
+se sincronizan entre móviles.
+
 **Versión 1.8 (09/12/2026):** Inicio ya no lleva las secciones «Mis coches»
 ni «Grupo»: los coches y el grupo se gestionan solo desde el menú hamburguesa
 (☰). La lista de aparcamientos del grupo ahora se ve dentro de la pantalla

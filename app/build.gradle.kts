@@ -12,8 +12,8 @@ android {
         applicationId = "es.insiteweb.dondeaparque"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 12
+        versionName = "2.0.1"
     }
 
     buildTypes {

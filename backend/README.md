@@ -16,7 +16,16 @@ que el usuario escribe al aparcar, la posición, la hora, la nota y la direcció
 | GET | `/api/groups/{code}/spots` | `200 {"spots": [...]}` más reciente primero |
 | POST | `/api/groups/{code}/spots/{id}/photo` | `201 {"photo": true}` (bytes JPEG, máx. 5 MB) |
 | GET | `/api/groups/{code}/spots/{id}/photo` | `200` la foto JPEG, o `404` si no hay |
+| GET | `/api/groups/{code}/cars` | `200 {"cars": [...]}` coches del grupo |
+| POST | `/api/groups/{code}/cars` | `201` con el coche creado (`409` si el nombre ya existe) |
+| PUT | `/api/groups/{code}/cars/{id}` | `200` con el coche editado (`409` si el nombre ya existe) |
+| DELETE | `/api/groups/{code}/cars/{id}` | `200 {"deleted": true}` (borrado suave, idempotente) |
 | GET | `/health` | `200 {"status": "ok"}` |
+
+Coches compartidos del grupo (v2.0): cuerpo `{name, brand, created_by}`;
+nombre único por grupo entre coches no borrados (sin distinguir
+mayúsculas). La tabla `cars` se crea sola al arrancar sobre la BD
+existente; los clientes antiguos no llaman a estos endpoints.
 
 Cuerpo de un spot (JSON): `{name, lat, lng, time, note, address}`.
 Un spot con foto trae además `"photo_url": "/api/groups/{code}/spots/{id}/photo"`;

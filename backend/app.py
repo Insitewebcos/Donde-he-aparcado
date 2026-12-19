@@ -11,7 +11,18 @@ Contrato:
   GET  /api/groups/{code}/spots        -> {"spots": [...]} más reciente primero
   POST /api/groups/{code}/spots/{id}/photo -> 201 {"photo": true} (bytes JPEG)
   GET  /api/groups/{code}/spots/{id}/photo -> la foto JPEG, o 404 si no hay
+  GET  /api/groups/{code}/cars         -> {"cars": [...]} coches del grupo
+  POST /api/groups/{code}/cars         -> 201 con el coche creado (409 si el nombre ya existe)
+  PUT  /api/groups/{code}/cars/{id}    -> 200 con el coche editado (409 si el nombre ya existe)
+  DELETE /api/groups/{code}/cars/{id}  -> 200 {"deleted": true} (borrado suave)
   GET  /health                         -> {"status": "ok"}
+
+  Coches compartidos del grupo (v2.0): la lista de coches es del grupo, no
+  de cada móvil. Nombre único por grupo (sin distinguir mayúsculas) entre
+  los coches no borrados. El borrado es suave (deleted_at) para que la
+  eliminación se propague; los spots ya guardados conservan nombre y marca
+  del coche como texto, así que no se ven afectados. Los clientes antiguos
+  (v1.9 y anteriores) no llaman a estos endpoints y siguen funcionando.
 
   La foto es opcional por spot. En la lista, un spot con foto trae
   "photo_url": "/api/groups/{code}/spots/{id}/photo"; sin foto ese campo
@@ -93,6 +104,26 @@ def get_db():
         conn.execute("ALTER TABLE spots ADD COLUMN car_name TEXT NOT NULL DEFAULT ''")
     if "car_brand" not in cols:
         conn.execute("ALTER TABLE spots ADD COLUMN car_brand TEXT NOT NULL DEFAULT ''")
+    # Migración v2.0: coches compartidos del grupo. Tabla nueva; las BD ya
+    # creadas la ganan al arrancar y los clientes antiguos ni la tocan.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS cars (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               group_code TEXT NOT NULL REFERENCES groups(code),
+               name TEXT NOT NULL,
+               brand TEXT NOT NULL DEFAULT '',
+               created_by TEXT NOT NULL DEFAULT '',
+               created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+               updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+               deleted_at TEXT NOT NULL DEFAULT ''
+           )"""
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cars_group ON cars(group_code, id)")
+    # Nombre único por grupo entre coches vivos (sin distinguir mayúsculas).
+    conn.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS idx_cars_group_name
+           ON cars(group_code, lower(name)) WHERE deleted_at = ''"""
+    )
     conn.commit()
     return conn
 
@@ -141,6 +172,18 @@ def spot_to_dict(row):
         if row["car_brand"]:
             spot["car_brand"] = row["car_brand"]
     return spot
+
+
+def car_to_dict(row):
+    car = {
+        "id": row["id"],
+        "name": row["name"],
+        "brand": row["brand"],
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    return car
 
 
 def photo_path(spot_id):
@@ -193,6 +236,34 @@ class Handler(BaseHTTPRequestHandler):
     def group_exists(self, code):
         with _db_lock:
             return DB.execute("SELECT 1 FROM groups WHERE code = ?", (code,)).fetchone() is not None
+
+    def valid_group(self, code):
+        """True si el código tiene formato válido y el grupo existe."""
+        return bool(CODE_RE.match(code)) and self.group_exists(code)
+
+    def parse_car_body(self):
+        """Lee {name, brand, created_by} del cuerpo; None si no es válido."""
+        data = self.read_json()
+        if not isinstance(data, dict):
+            return None
+        name = str(data.get("name") or "").strip()[:200]
+        if not name:
+            return None
+        return {
+            "name": name,
+            "brand": str(data.get("brand") or "").strip()[:200],
+            "created_by": str(data.get("created_by") or "").strip()[:200],
+        }
+
+    def car_name_taken(self, code, name, exclude_id=0):
+        """Coche vivo del grupo con ese nombre (sin mayúsculas), o None."""
+        with _db_lock:
+            return DB.execute(
+                """SELECT * FROM cars
+                   WHERE group_code = ? AND deleted_at = ''
+                     AND lower(name) = lower(?) AND id != ?""",
+                (code, name, exclude_id),
+            ).fetchone()
 
     # -- rutas ----------------------------------------------------------
     def do_GET(self):
@@ -249,6 +320,21 @@ class Handler(BaseHTTPRequestHandler):
                     (code,),
                 ).fetchall()
             self.send_json(200, {"spots": [spot_to_dict(r) for r in rows]})
+            return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/cars", path)
+        if m:
+            code = m.group(1).upper()
+            if not self.valid_group(code):
+                self.send_json(404, {"error": "group not found"})
+                return
+            with _db_lock:
+                rows = DB.execute(
+                    """SELECT * FROM cars
+                       WHERE group_code = ? AND deleted_at = ''
+                       ORDER BY lower(name), id""",
+                    (code,),
+                ).fetchall()
+            self.send_json(200, {"cars": [car_to_dict(r) for r in rows]})
             return
         self.send_json(404, {"error": "not found"})
 
@@ -339,12 +425,117 @@ class Handler(BaseHTTPRequestHandler):
                 row = DB.execute("SELECT * FROM spots WHERE id = ?", (cur.lastrowid,)).fetchone()
             self.send_json(201, spot_to_dict(row))
             return
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/cars", path)
+        if m:
+            code = m.group(1).upper()
+            if not self.valid_group(code):
+                self.send_json(404, {"error": "group not found"})
+                return
+            car = self.parse_car_body()
+            if car is None:
+                self.send_json(400, {"error": "name is required"})
+                return
+            existing = self.car_name_taken(code, car["name"])
+            if existing is not None:
+                self.send_json(409, {"error": "car name already exists",
+                                     "car": car_to_dict(existing)})
+                return
+            try:
+                with _db_lock:
+                    cur = DB.execute(
+                        """INSERT INTO cars (group_code, name, brand, created_by)
+                           VALUES (?, ?, ?, ?)""",
+                        (code, car["name"], car["brand"], car["created_by"]),
+                    )
+                    DB.commit()
+                    row = DB.execute("SELECT * FROM cars WHERE id = ?",
+                                     (cur.lastrowid,)).fetchone()
+            except sqlite3.IntegrityError:
+                # Carrera con otro alta del mismo nombre: manda el índice único.
+                existing = self.car_name_taken(code, car["name"])
+                self.send_json(409, {"error": "car name already exists",
+                                     "car": car_to_dict(existing) if existing else None})
+                return
+            self.send_json(201, car_to_dict(row))
+            return
         self.send_json(404, {"error": "not found"})
+
+    def do_PUT(self):
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/cars/(\d+)", path)
+        if not m:
+            self.send_json(404, {"error": "not found"})
+            return
+        code = m.group(1).upper()
+        car_id = int(m.group(2))
+        if not self.valid_group(code):
+            self.send_json(404, {"error": "group not found"})
+            return
+        car = self.parse_car_body()
+        if car is None:
+            self.send_json(400, {"error": "name is required"})
+            return
+        existing = self.car_name_taken(code, car["name"], exclude_id=car_id)
+        if existing is not None:
+            self.send_json(409, {"error": "car name already exists",
+                                 "car": car_to_dict(existing)})
+            return
+        try:
+            with _db_lock:
+                cur = DB.execute(
+                    """UPDATE cars
+                       SET name = ?, brand = ?,
+                           updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                       WHERE id = ? AND group_code = ? AND deleted_at = ''""",
+                    (car["name"], car["brand"], car_id, code),
+                )
+                DB.commit()
+                row = DB.execute("SELECT * FROM cars WHERE id = ?", (car_id,)).fetchone()
+        except sqlite3.IntegrityError:
+            existing = self.car_name_taken(code, car["name"], exclude_id=car_id)
+            self.send_json(409, {"error": "car name already exists",
+                                 "car": car_to_dict(existing) if existing else None})
+            return
+        if cur.rowcount == 0 or row is None:
+            self.send_json(404, {"error": "car not found"})
+            return
+        self.send_json(200, car_to_dict(row))
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/cars/(\d+)", path)
+        if not m:
+            self.send_json(404, {"error": "not found"})
+            return
+        code = m.group(1).upper()
+        car_id = int(m.group(2))
+        if not self.valid_group(code):
+            self.send_json(404, {"error": "group not found"})
+            return
+        # Borrado suave e idempotente: si ya estaba borrado, también es 200
+        # (otro miembro pudo borrarlo antes; el resultado es el mismo).
+        with _db_lock:
+            cur = DB.execute(
+                """UPDATE cars
+                   SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+                       updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                   WHERE id = ? AND group_code = ? AND deleted_at = ''""",
+                (car_id, code),
+            )
+            DB.commit()
+            exists = DB.execute(
+                "SELECT 1 FROM cars WHERE id = ? AND group_code = ?",
+                (car_id, code),
+            ).fetchone()
+        if exists is None:
+            self.send_json(404, {"error": "car not found"})
+            return
+        self.send_json(200, {"deleted": True, "already_deleted": cur.rowcount == 0})
 
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Content-Length", "0")
         self.end_headers()
