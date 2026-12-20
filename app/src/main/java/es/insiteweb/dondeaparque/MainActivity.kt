@@ -11,7 +11,15 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -36,12 +44,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
@@ -70,6 +86,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +95,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +108,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import es.insiteweb.dondeaparque.ui.theme.DegradadoPrincipal
+import es.insiteweb.dondeaparque.ui.theme.DegradadoTarjeta
+import es.insiteweb.dondeaparque.ui.theme.Verde
 import es.insiteweb.dondeaparque.ui.theme.DondeAparqueTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -96,6 +117,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /** Tiempo máximo esperando un fix GPS antes de usar la última posición conocida. */
 private const val TIMEOUT_MS = 15_000L
@@ -104,7 +126,7 @@ private const val TIMEOUT_MS = 15_000L
 private const val REFRESCO_GRUPO_MS = 30_000L
 
 /** Pantallas de la app: Inicio y las dos del menú hamburguesa (coches y grupo). */
-private enum class Pantalla { INICIO, COCHES, GRUPO }
+private enum class Pantalla { INICIO, COCHES, GRUPO, AJUSTES }
 
 /**
  * Pregunta pendiente: ¿compartir los coches personales con el grupo?
@@ -145,6 +167,14 @@ class MainActivity : ComponentActivity() {
     private var ubicacionPendiente by mutableStateOf<Location?>(null)
     private var distanciaMetrosActual by mutableStateOf<Float?>(null)
     private var rumboActual by mutableStateOf<String?>(null)
+    // Rumbo en grados hacia el coche (para la flecha brújula en vivo).
+    private var rumboGradosActual by mutableStateOf<Float?>(null)
+    // True cuando estás a menos de 25 m del coche (aviso de llegada).
+    private var haLlegado by mutableStateOf(false)
+    private var llegadaVibrada = false
+    // Ajustes (tema y unidades), cargados en onCreate.
+    private var temaApp by mutableStateOf(TemaApp.SISTEMA)
+    private var unidades by mutableStateOf(Unidades.METROS)
     // Grupo (null si el móvil no está en ningún grupo).
     private var grupo by mutableStateOf<GroupMembership?>(null)
     private var groupSpots by mutableStateOf<List<GroupSpot>>(emptyList())
@@ -228,6 +258,28 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    /** Permiso de notificaciones para el recordatorio de zona azul/verde. */
+    private val permisoNotificacionesLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedido ->
+        if (!concedido) {
+            mensaje = "Sin permiso de notificaciones no te podré avisar " +
+                "antes de que acabe la zona azul/verde. El aparcamiento " +
+                "queda guardado igual."
+        }
+    }
+
+    /** Pide POST_NOTIFICATIONS en contexto, solo al guardar con recordatorio. */
+    private fun pedirPermisoNotificaciones() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permisoNotificacionesLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     /** «Hacer foto»: pide el permiso si hace falta y abre la cámara. */
     private fun hacerFoto() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
@@ -250,6 +302,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
+        temaApp = AjustesStore.tema(this)
+        unidades = AjustesStore.unidades(this)
         spots = SpotStore.load(this)
         grupo = GroupStore.load(this)
         // En un grupo, la lista es la del grupo (caché local hasta que
@@ -261,14 +315,33 @@ class MainActivity : ComponentActivity() {
             actualizarDistanciaConocida()
         }
         setContent {
-            DondeAparqueTheme {
+            val oscuro = when (temaApp) {
+                TemaApp.SISTEMA -> isSystemInDarkTheme()
+                TemaApp.CLARO -> false
+                TemaApp.OSCURO -> true
+            }
+            DondeAparqueTheme(darkTheme = oscuro) {
                 PantallaPrincipal()
             }
+        }
+        // Widget/mosaico: guardar con un toque nada más abrir.
+        if (intent?.getBooleanExtra(EXTRA_GUARDAR, false) == true) {
+            guardarAparcamiento()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_GUARDAR, false)) {
+            pantalla = Pantalla.INICIO
+            guardarAparcamiento()
         }
     }
 
     override fun onResume() {
         super.onResume()
+        iniciarUbicacionEnVivo()
         if (grupo != null) {
             actualizarGrupo(mostrarCarga = groupSpots.isEmpty())
             sincronizarCochesGrupo()
@@ -279,7 +352,76 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         handlerGrupo.removeCallbacks(refrescoGrupo)
+        detenerUbicacionEnVivo()
         super.onPause()
+    }
+
+    // Ubicación en vivo SOLO con la app abierta (sin segundo plano): refresca
+    // distancia, rumbo de la brújula y el aviso de llegada al acercarte.
+    private val listenerEnVivo = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            val actual = spots.firstOrNull() ?: return
+            distanciaMetrosActual = distanciaMetros(location, actual)
+            rumboActual = rumboCardinal(location, actual)
+            rumboGradosActual = rumboGrados(location, actual)
+            comprobarLlegada(distanciaMetrosActual)
+        }
+    }
+
+    private fun iniciarUbicacionEnVivo() {
+        if (!tienePermiso()) return
+        try {
+            val proveedor = when {
+                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
+                    LocationManager.GPS_PROVIDER
+                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
+                    LocationManager.NETWORK_PROVIDER
+                else -> return
+            }
+            locationManager.requestLocationUpdates(
+                proveedor, 3_000L, 2f, listenerEnVivo, Looper.getMainLooper()
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun detenerUbicacionEnVivo() {
+        try {
+            locationManager.removeUpdates(listenerEnVivo)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Aviso de llegada: a menos de 25 m, estado verde y una vibración. */
+    private fun comprobarLlegada(metros: Float?) {
+        if (metros == null) return
+        haLlegado = metros < 25f
+        if (haLlegado && !llegadaVibrada) {
+            llegadaVibrada = true
+            vibrar()
+        }
+        if (metros > 50f) llegadaVibrada = false
+    }
+
+    private fun vibrar() {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager)
+                    .defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 300, 150, 300), -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(longArrayOf(0, 300, 150, 300), -1)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     // ------------------------------------------------------------------
@@ -391,6 +533,8 @@ class MainActivity : ComponentActivity() {
         val aqui = ultimaPosicionConocida() ?: return
         distanciaMetrosActual = distanciaMetros(aqui, actual)
         rumboActual = rumboCardinal(aqui, actual)
+        rumboGradosActual = rumboGrados(aqui, actual)
+        comprobarLlegada(distanciaMetrosActual)
     }
 
     /** Distancia con un fix GPS nuevo (botón «Actualizar distancia»). */
@@ -404,6 +548,8 @@ class MainActivity : ComponentActivity() {
             } else {
                 distanciaMetrosActual = distanciaMetros(ubicacion, actual)
                 rumboActual = rumboCardinal(ubicacion, actual)
+                rumboGradosActual = rumboGrados(ubicacion, actual)
+                comprobarLlegada(distanciaMetrosActual)
             }
         }
     }
@@ -430,11 +576,23 @@ class MainActivity : ComponentActivity() {
         return puntos[((rumbo + 22.5f) / 45f).toInt() % 8]
     }
 
-    /** Nota que ve el grupo: incluye la planta sin cambiar el backend. */
+    /** Rumbo en grados (0 = norte) desde tu posición hasta el coche. */
+    private fun rumboGrados(desde: Location, hasta: Spot): Float {
+        val destino = Location("").apply {
+            latitude = hasta.latitud
+            longitude = hasta.longitud
+        }
+        return (desde.bearingTo(destino) + 360f) % 360f
+    }
+
+    /** Nota que ve el grupo: incluye planta y plaza sin cambiar el backend. */
     private fun notaParaGrupo(spot: Spot): String {
-        if (spot.planta.isBlank()) return spot.nota
-        val planta = "Planta ${spot.planta}"
-        return if (spot.nota.isBlank()) planta else "${spot.nota} · $planta"
+        val partes = mutableListOf<String>()
+        if (spot.nota.isNotBlank()) partes.add(spot.nota)
+        if (spot.planta.isNotBlank()) partes.add("Planta ${spot.planta}")
+        if (spot.plaza.isNotBlank()) partes.add("Plaza ${spot.plaza}")
+        if (spot.plaza.isNotBlank()) partes.add("Plaza ${spot.plaza}")
+        return partes.joinToString(" · ")
     }
 
     /** Abre el punto en el mapa (sin ruta: solo ver dónde está). */
@@ -488,7 +646,7 @@ class MainActivity : ComponentActivity() {
      * Guarda el aparcamiento pendiente con su coche, su nota, su dirección
      * (si se puede) y su foto opcional. Sin foto funciona exactamente como antes.
      */
-    private fun confirmarGuardado(nota: String, planta: String, foto: Bitmap?, coche: Car, onHecho: () -> Unit) {
+    private fun confirmarGuardado(nota: String, planta: String, plaza: String, limite: Long, foto: Bitmap?, coche: Car, onHecho: () -> Unit) {
         val ubicacion = ubicacionPendiente ?: return
         // La geocodificación puede tardar: se hace en segundo plano.
         Thread {
@@ -507,14 +665,30 @@ class MainActivity : ComponentActivity() {
                 cocheId = coche.id,
                 cocheNombre = coche.nombre,
                 cocheMarca = coche.marca,
-                planta = planta
+                planta = planta,
+                plaza = plaza.trim(),
+                limite = limite
             )
             val nuevaLista = SpotStore.add(this, spot)
+            // Recordatorio zona azul/verde: aviso 10 min antes de la hora límite.
+            if (limite > 0L) {
+                Recordatorio.programar(this, limite)
+            } else {
+                Recordatorio.cancelar(this)
+            }
             runOnUiThread {
                 spots = nuevaLista
                 distanciaMetrosActual = null
                 rumboActual = null
-                mensaje = "Aparcamiento guardado. Mañana te llevo hasta él desde aquí."
+                rumboGradosActual = null
+                haLlegado = false
+                llegadaVibrada = false
+                mensaje = if (limite > 0L) {
+                    "Aparcamiento guardado. Te avisaré 10 minutos antes " +
+                        "de las ${formatearHora(limite)}."
+                } else {
+                    "Aparcamiento guardado. Mañana te llevo hasta él desde aquí."
+                }
                 onHecho()
             }
             // Si estamos en un grupo, subirlo también al grupo (en local ya está guardado).
@@ -578,9 +752,13 @@ class MainActivity : ComponentActivity() {
     private fun borrarActual() {
         val actual = spots.firstOrNull() ?: return
         PhotoStore.delete(this, actual.id)
+        Recordatorio.cancelar(this)
         spots = SpotStore.delete(this, actual.id)
         distanciaMetrosActual = null
         rumboActual = null
+        rumboGradosActual = null
+        haLlegado = false
+        llegadaVibrada = false
         mensaje = "Ya tienes el coche. Aparcamiento borrado."
     }
 
@@ -1188,6 +1366,17 @@ class MainActivity : ComponentActivity() {
         }
         var nota by remember { mutableStateOf("") }
         var planta by remember { mutableStateOf("") }
+        var plaza by remember { mutableStateOf("") }
+        // Minutos de zona azul/verde elegidos al guardar (0 = sin recordatorio).
+        var minutosLimite by remember { mutableStateOf(0) }
+        // Reloj para el «hace X» de las tarjetas (se refresca cada minuto).
+        var ahora by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                ahora = System.currentTimeMillis()
+            }
+        }
         val actual = spots.firstOrNull()
         val anteriores = spots.drop(1)
 
@@ -1195,13 +1384,28 @@ class MainActivity : ComponentActivity() {
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(
-                            when (pantalla) {
-                                Pantalla.INICIO -> "Dónde aparqué"
-                                Pantalla.COCHES -> "Mis coches"
-                                Pantalla.GRUPO -> "Grupo"
-                            }
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                when (pantalla) {
+                                    Pantalla.INICIO -> IconoParking
+                                    Pantalla.COCHES -> IconoCoche
+                                    Pantalla.GRUPO -> IconoGrupo
+                                    Pantalla.AJUSTES -> Icons.Filled.Settings
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                when (pantalla) {
+                                    Pantalla.INICIO -> "Dónde aparqué"
+                                    Pantalla.COCHES -> "Mis coches"
+                                    Pantalla.GRUPO -> "Grupo"
+                                    Pantalla.AJUSTES -> "Ajustes"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     },
                     actions = {
                         IconButton(onClick = { menuAbierto = true }) {
@@ -1212,7 +1416,18 @@ class MainActivity : ComponentActivity() {
                             onDismissRequest = { menuAbierto = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Añadir Coche") },
+                                text = { Text("Inicio") },
+                                leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                                onClick = {
+                                    menuAbierto = false
+                                    pantalla = Pantalla.INICIO
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Mis coches") },
+                                leadingIcon = {
+                                    Icon(IconoCoche, contentDescription = null)
+                                },
                                 onClick = {
                                     menuAbierto = false
                                     pantalla = Pantalla.COCHES
@@ -1222,10 +1437,21 @@ class MainActivity : ComponentActivity() {
                             )
                             DropdownMenuItem(
                                 text = { Text("Grupo") },
+                                leadingIcon = { Icon(IconoGrupo, contentDescription = null) },
                                 onClick = {
                                     menuAbierto = false
                                     pantalla = Pantalla.GRUPO
                                     if (grupo != null) actualizarGrupo()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Ajustes") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Settings, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuAbierto = false
+                                    pantalla = Pantalla.AJUSTES
                                 }
                             )
                         }
@@ -1262,7 +1488,7 @@ class MainActivity : ComponentActivity() {
                         .height(64.dp)
                         .background(DegradadoPrincipal, RoundedCornerShape(32.dp))
                 ) {
-                    Icon(Icons.Filled.Place, contentDescription = null)
+                    Icon(IconoParking, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "Guardar dónde aparco",
@@ -1283,36 +1509,51 @@ class MainActivity : ComponentActivity() {
 
                 mensaje?.let {
                     Spacer(Modifier.height(12.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 }
 
                 if (actual == null) {
                     // Estado vacío: explica el uso en una frase.
                     Spacer(Modifier.height(16.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer
-                        )
-                    ) {
-                        Text(
-                            "Aún no has guardado ningún aparcamiento.\n\n" +
-                                "Cuando aparques, pulsa «Guardar dónde aparco» y la app " +
-                                "recordará el sitio exacto para que puedas volver " +
-                                "mañana sin dar vueltas.",
-                            modifier = Modifier.padding(16.dp),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
+                    EstadoVacio(
+                        icono = IconoCoche,
+                        titulo = "Aún no has guardado ningún aparcamiento",
+                        texto = "Cuando aparques, pulsa «Guardar dónde aparco» y la app " +
+                            "recordará el sitio exacto para que puedas volver " +
+                            "mañana sin dar vueltas."
+                    )
                 } else {
                     // Tarjeta del aparcamiento actual.
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Tu coche está aquí",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(20.dp))
+                    TituloSeccion(IconoCoche, "Tu coche está aquí")
+                    Spacer(Modifier.height(10.dp))
+                    ElevatedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp)
+                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             if (actual.foto.isNotBlank()) {
                                 FotoLocal(
@@ -1321,32 +1562,70 @@ class MainActivity : ComponentActivity() {
                                 )
                                 Spacer(Modifier.height(12.dp))
                             }
-                            Text(
-                                tituloSpot(actual),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Filled.Place,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    tituloSpot(actual),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            // Chips de datos: coche, planta, plaza, tiempo y límite.
+                            val cocheActual = textoCoche(actual.cocheNombre, actual.cocheMarca)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (cocheActual.isNotBlank()) {
+                                    ChipDato(IconoCoche, cocheActual)
+                                }
+                                ChipDato(
+                                    IconoReloj,
+                                    tiempoTranscurrido(actual.fechaHora, ahora)
+                                )
+                            }
+                            if (actual.planta.isNotBlank() || actual.plaza.isNotBlank() ||
+                                actual.limite > 0L
+                            ) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (actual.planta.isNotBlank()) {
+                                        ChipDato(
+                                            IconoParking,
+                                            "Planta ${actual.planta}",
+                                            destacado = true
+                                        )
+                                    }
+                                    if (actual.plaza.isNotBlank()) {
+                                        ChipDato(
+                                            IconoParking,
+                                            "Plaza ${actual.plaza}",
+                                            destacado = true
+                                        )
+                                    }
+                                    if (actual.limite > 0L) {
+                                        ChipDato(
+                                            Icons.Filled.Notifications,
+                                            "Hasta las ${formatearHora(actual.limite)}",
+                                            destacado = true
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 formatearFecha(actual.fechaHora),
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            val cocheActual = textoCoche(actual.cocheNombre, actual.cocheMarca)
-                            if (cocheActual.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Coche: $cocheActual",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                            if (actual.planta.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Planta ${actual.planta} del parking",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                             if (actual.nota.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -1354,18 +1633,26 @@ class MainActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
-                            // Distancia destacada, como referencia rápida al volver.
+                            Spacer(Modifier.height(14.dp))
+                            // Distancia + flecha brújula en vivo hacia el coche.
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(DegradadoPrincipal)
-                                    .padding(16.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (haLlegado) {
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                listOf(Verde, Verde)
+                                            )
+                                        } else {
+                                            DegradadoTarjeta
+                                        }
+                                    )
+                                    .padding(18.dp)
                             ) {
-                                Column {
-                                    val metros = distanciaMetrosActual
-                                    if (metros == null) {
+                                val metros = distanciaMetrosActual
+                                if (metros == null) {
+                                    Column {
                                         Text(
                                             "Distancia sin calcular",
                                             color = Color.White,
@@ -1377,19 +1664,72 @@ class MainActivity : ComponentActivity() {
                                             color = Color.White.copy(alpha = 0.9f),
                                             style = MaterialTheme.typography.bodyMedium
                                         )
-                                    } else {
-                                        Text(
-                                            formatearDistanciaCorta(metros),
-                                            color = Color.White,
-                                            fontSize = 40.sp,
-                                            fontWeight = FontWeight.Bold
+                                    }
+                                } else if (haLlegado) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(44.dp)
                                         )
-                                        Text(
-                                            "≈ ${minutosAndando(metros)} min andando" +
-                                                (rumboActual?.let { " · hacia el $it" } ?: ""),
-                                            color = Color.White.copy(alpha = 0.95f),
-                                            style = MaterialTheme.typography.bodyLarge
-                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column {
+                                            Text(
+                                                "¡Aquí está tu coche!",
+                                                color = Color.White,
+                                                fontSize = 26.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "Estás a ${formatearDistanciaUnidades(metros, unidades)}",
+                                                color = Color.White.copy(alpha = 0.95f),
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        // Flecha que gira con la brújula del móvil.
+                                        val azimut = recordarAzimut()
+                                        val rumbo = rumboGradosActual
+                                        Box(
+                                            modifier = Modifier
+                                                .size(76.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                IconoNavegacion,
+                                                contentDescription = "Flecha hacia tu coche",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .rotate(
+                                                        if (azimut != null && rumbo != null) {
+                                                            rumbo - azimut
+                                                        } else {
+                                                            rumbo ?: 0f
+                                                        }
+                                                    )
+                                            )
+                                        }
+                                        Spacer(Modifier.width(16.dp))
+                                        Column {
+                                            Text(
+                                                formatearDistanciaUnidades(metros, unidades),
+                                                color = Color.White,
+                                                fontSize = 42.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "≈ ${minutosAndando(metros)} min andando" +
+                                                    (rumboActual?.let { " · hacia el $it" } ?: ""),
+                                                color = Color.White.copy(alpha = 0.95f),
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1409,9 +1749,10 @@ class MainActivity : ComponentActivity() {
                             }
                             Button(
                                 onClick = { comoLlegar(actual) },
-                                modifier = Modifier.fillMaxWidth().height(56.dp)
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                shape = RoundedCornerShape(50)
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                                Icon(IconoNavegacion, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Cómo llegar", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             }
@@ -1419,15 +1760,17 @@ class MainActivity : ComponentActivity() {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { verEnMapa(actual) },
-                                    modifier = Modifier.weight(1f).height(48.dp)
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(50)
                                 ) {
-                                    Icon(Icons.Filled.Place, contentDescription = null)
+                                    Icon(IconoMapa, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
                                     Text("Mapa")
                                 }
                                 OutlinedButton(
                                     onClick = { compartirSpot(actual) },
-                                    modifier = Modifier.weight(1f).height(48.dp)
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(50)
                                 ) {
                                     Icon(Icons.Filled.Share, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
@@ -1435,36 +1778,38 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
+                            Button(
                                 onClick = { dialogoBorrarActual = true },
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Verde,
+                                    contentColor = Color.White
+                                )
                             ) {
-                                Icon(Icons.Filled.Check, contentDescription = null)
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Ya tengo el coche")
+                                Text("Ya tengo el coche", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
                     // Historial de aparcamientos anteriores.
                     if (anteriores.isNotEmpty()) {
-                        Spacer(Modifier.height(20.dp))
-                        Text(
-                            "Aparcamientos anteriores",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(24.dp))
+                        TituloSeccion(IconoHistorial, "Aparcamientos anteriores")
+                        Spacer(Modifier.height(10.dp))
                         for (spot in anteriores) {
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
+                                    .padding(bottom = 10.dp),
+                                shape = RoundedCornerShape(24.dp)
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp)
+                                        .padding(16.dp)
                                 ) {
                                     if (spot.foto.isNotBlank()) {
                                         FotoLocal(
@@ -1479,22 +1824,37 @@ class MainActivity : ComponentActivity() {
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        formatearFecha(spot.fechaHora),
-                                        style = MaterialTheme.typography.bodyMedium
+                                        "${formatearFecha(spot.fechaHora)} · " +
+                                            tiempoTranscurrido(spot.fechaHora, ahora),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     val cocheHistorial = textoCoche(spot.cocheNombre, spot.cocheMarca)
-                                    if (cocheHistorial.isNotBlank()) {
-                                        Text(
-                                            "Coche: $cocheHistorial",
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                    if (spot.planta.isNotBlank()) {
-                                        Text(
-                                            "Planta ${spot.planta} del parking",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    if (cocheHistorial.isNotBlank() ||
+                                        spot.planta.isNotBlank() || spot.plaza.isNotBlank()
+                                    ) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (cocheHistorial.isNotBlank()) {
+                                                ChipDato(
+                                                    IconoCoche, cocheHistorial
+                                                )
+                                            }
+                                            if (spot.planta.isNotBlank()) {
+                                                ChipDato(
+                                                    IconoParking,
+                                                    "Planta ${spot.planta}",
+                                                    destacado = true
+                                                )
+                                            }
+                                            if (spot.plaza.isNotBlank()) {
+                                                ChipDato(
+                                                    IconoParking,
+                                                    "Plaza ${spot.plaza}",
+                                                    destacado = true
+                                                )
+                                            }
+                                        }
                                     }
                                     if (spot.nota.isNotBlank()) {
                                         Text(
@@ -1519,10 +1879,9 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
+                        TituloSeccion(
+                            IconoGrupo,
                             "Aparcamientos del grupo",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
@@ -1560,6 +1919,7 @@ class MainActivity : ComponentActivity() {
             }
                 Pantalla.COCHES -> ContenidoCoches(padding)
                 Pantalla.GRUPO -> ContenidoGrupo(padding)
+                Pantalla.AJUSTES -> ContenidoAjustes(padding)
             }
         }
 
@@ -1570,10 +1930,11 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(if (coches.size == 1) coches[0].id else 0L)
             }
             AlertDialog(
-                onDismissRequest = { dialogoGuardar = false; nota = ""; planta = ""; fotoPendiente = null },
+                onDismissRequest = { dialogoGuardar = false; nota = ""; planta = ""; plaza = ""; minutosLimite = 0; fotoPendiente = null },
+                icon = { Icon(IconoParking, contentDescription = null) },
                 title = { Text("Aparcamiento guardado") },
                 text = {
-                    Column {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         Text(
                             "Coche (obligatorio)",
                             style = MaterialTheme.typography.bodyMedium,
@@ -1597,6 +1958,12 @@ class MainActivity : ComponentActivity() {
                                         selected = cocheElegidoId == coche.id,
                                         onClick = { cocheElegidoId = coche.id }
                                     )
+                                    Icon(
+                                        IconoCoche,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
                                     Text(textoCoche(coche.nombre, coche.marca))
                                 }
                             }
@@ -1620,8 +1987,9 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(8.dp))
                         // Selector de planta: «—» = sin planta indicada.
                         for (fila in listOf(
-                            listOf("", "-3", "-2", "-1"),
-                            listOf("0", "1", "2")
+                            listOf("", "-4", "-3", "-2", "-1"),
+                            listOf("0", "1", "2", "3", "4"),
+                            listOf("5")
                         )) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for (opcion in fila) {
@@ -1637,9 +2005,63 @@ class MainActivity : ComponentActivity() {
                                         ) { Text(if (opcion.isEmpty()) "—" else opcion) }
                                     }
                                 }
-                                // Hueco para que la segunda fila no estire los botones.
-                                if (fila.size < 4) Spacer(Modifier.weight(1f))
+                                // Huecos para que las filas cortas no estiren los botones.
+                                repeat(5 - fila.size) { Spacer(Modifier.weight(1f)) }
                             }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        OutlinedTextField(
+                            value = plaza,
+                            onValueChange = { plaza = it.take(12) },
+                            label = { Text("Número de plaza (opcional)") },
+                            leadingIcon = {
+                                Icon(IconoParking, contentDescription = null)
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            "Zona azul/verde: ¿te aviso antes de que acabe?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        for (fila in listOf(
+                            listOf(0 to "Sin aviso", 30 to "30 min", 60 to "1 h"),
+                            listOf(120 to "2 h", 240 to "4 h")
+                        )) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((minutos, etiqueta) in fila) {
+                                    if (minutosLimite == minutos) {
+                                        Button(
+                                            onClick = { minutosLimite = minutos },
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                            shape = RoundedCornerShape(50)
+                                        ) { Text(etiqueta) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { minutosLimite = minutos },
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                            shape = RoundedCornerShape(50)
+                                        ) { Text(etiqueta) }
+                                    }
+                                }
+                                repeat(3 - fila.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        if (minutosLimite > 0) {
+                            Text(
+                                "Te avisaré con una notificación y vibración " +
+                                    "10 minutos antes de las " +
+                                    formatearHora(
+                                        System.currentTimeMillis() +
+                                            minutosLimite * 60_000L
+                                    ) + ".",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Spacer(Modifier.height(8.dp))
                         }
                         Text(
@@ -1665,12 +2087,22 @@ class MainActivity : ComponentActivity() {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { hacerFoto() },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Hacer foto") }
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(IconoCamara, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Hacer foto")
+                            }
                             OutlinedButton(
                                 onClick = { fotoGaleriaLauncher.launch("image/*") },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Galería") }
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(IconoGaleria, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Galería")
+                            }
                         }
                     }
                 },
@@ -1681,6 +2113,8 @@ class MainActivity : ComponentActivity() {
                             dialogoGuardar = false
                             nota = ""
                             planta = ""
+                            plaza = ""
+                            minutosLimite = 0
                             fotoPendiente = null
                             pantalla = Pantalla.COCHES
                         }) { Text("Dar de alta un coche") }
@@ -1693,18 +2127,28 @@ class MainActivity : ComponentActivity() {
                                 dialogoGuardar = false
                                 val notaGuardada = nota
                                 val plantaGuardada = planta
+                                val plazaGuardada = plaza
+                                val limiteGuardado = if (minutosLimite > 0) {
+                                    System.currentTimeMillis() +
+                                        minutosLimite * 60_000L
+                                } else {
+                                    0L
+                                }
+                                if (limiteGuardado > 0L) pedirPermisoNotificaciones()
                                 val fotoGuardada = fotoPendiente
                                 nota = ""
                                 planta = ""
+                                plaza = ""
+                                minutosLimite = 0
                                 fotoPendiente = null
                                 // La dirección se resuelve en segundo plano dentro de confirmarGuardado.
-                                confirmarGuardado(notaGuardada, plantaGuardada, fotoGuardada, coche) {}
+                                confirmarGuardado(notaGuardada, plantaGuardada, plazaGuardada, limiteGuardado, fotoGuardada, coche) {}
                             }
                         }) { Text("Guardar") }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoGuardar = false; nota = ""; planta = ""; fotoPendiente = null }) {
+                    TextButton(onClick = { dialogoGuardar = false; nota = ""; planta = ""; plaza = ""; minutosLimite = 0; fotoPendiente = null }) {
                         Text("Cancelar")
                     }
                 }
@@ -1717,6 +2161,7 @@ class MainActivity : ComponentActivity() {
             var marcaCoche by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { dialogoCoches = false },
+                icon = { Icon(IconoCoche, contentDescription = null) },
                 title = { Text("Añadir coche") },
                 text = {
                     Column {
@@ -1760,6 +2205,7 @@ class MainActivity : ComponentActivity() {
             var marcaEditar by remember(coche.id) { mutableStateOf(coche.marca) }
             AlertDialog(
                 onDismissRequest = { cocheAEditar = null },
+                icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                 title = { Text("Editar coche") },
                 text = {
                     Column {
@@ -1803,6 +2249,7 @@ class MainActivity : ComponentActivity() {
         cocheABorrar?.let { coche ->
             AlertDialog(
                 onDismissRequest = { cocheABorrar = null },
+                icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                 title = { Text("Borrar coche") },
                 text = {
                     Text(
@@ -1838,6 +2285,7 @@ class MainActivity : ComponentActivity() {
         if (dialogoBorrarActual) {
             AlertDialog(
                 onDismissRequest = { dialogoBorrarActual = false },
+                icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
                 title = { Text("Ya tengo el coche") },
                 text = { Text("Se borrará el aparcamiento actual. El historial anterior se conserva.") },
                 confirmButton = {
@@ -1858,6 +2306,7 @@ class MainActivity : ComponentActivity() {
         codigoCreado?.let { codigo ->
             AlertDialog(
                 onDismissRequest = { codigoCreado = null },
+                icon = { Icon(IconoGrupo, contentDescription = null) },
                 title = { Text("Grupo creado") },
                 text = {
                     Text(
@@ -1882,6 +2331,7 @@ class MainActivity : ComponentActivity() {
             }
             AlertDialog(
                 onDismissRequest = { responderCompartirCoches(pregunta, false) },
+                icon = { Icon(IconoGrupo, contentDescription = null) },
                 title = { Text("Coches del grupo") },
                 text = {
                     Column {
@@ -1928,6 +2378,7 @@ class MainActivity : ComponentActivity() {
         if (dialogoSalirGrupo) {
             AlertDialog(
                 onDismissRequest = { dialogoSalirGrupo = false },
+                icon = { Icon(Icons.Filled.ExitToApp, contentDescription = null) },
                 title = { Text("Salir del grupo") },
                 text = { Text("¿Seguro que quieres salir del grupo? Tus aparcamientos " +
                     "locales seguirán guardados en este móvil y te quedarás " +
@@ -1951,6 +2402,7 @@ class MainActivity : ComponentActivity() {
         spotGrupoAOcultar?.let { spot ->
             AlertDialog(
                 onDismissRequest = { spotGrupoAOcultar = null },
+                icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                 title = { Text("Eliminar de tu vista") },
                 text = { Text("¿Eliminar este aparcamiento de tu vista? Solo " +
                     "desaparecerá en este móvil; los demás miembros del grupo " +
@@ -1999,9 +2451,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ListaAparcamientosGrupo() {
         if (groupSpots.isEmpty() && !cargandoGrupo) {
-            Text(
-                "Aún nadie del grupo ha compartido dónde aparcó.",
-                style = MaterialTheme.typography.bodyMedium
+            EstadoVacio(
+                icono = IconoGrupo,
+                titulo = "Nada por aquí todavía",
+                texto = "Aún nadie del grupo ha compartido dónde aparcó. " +
+                    "Cuando alguien guarde su aparcamiento, aparecerá aquí."
             )
             return
         }
@@ -2009,12 +2463,13 @@ class MainActivity : ComponentActivity() {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 10.dp),
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp)
+                        .padding(16.dp)
                 ) {
                     if (groupSpot.photoUrl.isNotBlank()) {
                         FotoGrupo(
@@ -2034,10 +2489,8 @@ class MainActivity : ComponentActivity() {
                     )
                     val cocheGrupo = textoCoche(groupSpot.cocheNombre, groupSpot.cocheMarca)
                     if (cocheGrupo.isNotBlank()) {
-                        Text(
-                            "Coche: $cocheGrupo",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Spacer(Modifier.height(8.dp))
+                        ChipDato(IconoCoche, cocheGrupo)
                     }
                     if (groupSpot.nota.isNotBlank()) {
                         Text(
@@ -2083,11 +2536,7 @@ class MainActivity : ComponentActivity() {
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                "Mis coches",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            TituloSeccion(IconoCoche, "Mis coches")
             Spacer(Modifier.height(4.dp))
             Text(
                 if (grupo == null) {
@@ -2100,25 +2549,42 @@ class MainActivity : ComponentActivity() {
             )
             Spacer(Modifier.height(8.dp))
             if (coches.isEmpty()) {
-                Text(
-                    "Aún no tienes ningún coche dado de alta. " +
-                        "Da de alta al menos uno: al guardar dónde " +
-                        "aparcas tendrás que elegir con qué coche.",
-                    style = MaterialTheme.typography.bodyMedium
+                EstadoVacio(
+                    icono = IconoCoche,
+                    titulo = "Aún no tienes ningún coche",
+                    texto = "Da de alta al menos uno: al guardar dónde " +
+                        "aparcas tendrás que elegir con qué coche."
                 )
             } else {
                 for (coche in coches) {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = 10.dp),
+                        shape = RoundedCornerShape(24.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Avatar del coche: círculo con su inicial.
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    coche.nombre.take(1).uppercase(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     coche.nombre,
@@ -2163,8 +2629,13 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = { dialogoCoches = true },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Añadir coche") }
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(50)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Añadir coche", fontWeight = FontWeight.Bold)
+            }
             Spacer(Modifier.height(12.dp))
             Text(
                 "Al guardar dónde aparcas tendrás que elegir uno de estos coches. " +
@@ -2194,15 +2665,14 @@ class MainActivity : ComponentActivity() {
                 Text(it, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                "Grupo",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            TituloSeccion(IconoGrupo, "Grupo")
             Spacer(Modifier.height(8.dp))
             val membershipActual = grupo
             if (membershipActual == null) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             "Crear un grupo",
@@ -2234,12 +2704,20 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             enabled = !cargandoGrupo,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Crear grupo") }
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Icon(IconoGrupo, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Crear grupo", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             "Unirse a un grupo",
@@ -2275,12 +2753,20 @@ class MainActivity : ComponentActivity() {
                         Button(
                             onClick = { unirseGrupo(codigoUnirse, nombreUnirse.trim()) },
                             enabled = !cargandoGrupo,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Unirse") }
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Icon(IconoGrupo, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unirse", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             } else {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             "Código del grupo",
@@ -2300,13 +2786,17 @@ class MainActivity : ComponentActivity() {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { copiarCodigoGrupo() },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(50)
                             ) {
+                                Icon(IconoCopiar, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
                                 Text("Copiar código")
                             }
                             OutlinedButton(
                                 onClick = { compartirCodigoGrupo() },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(50)
                             ) {
                                 Icon(
                                     Icons.Filled.Share,
@@ -2322,13 +2812,23 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(
                                 onClick = { actualizarGrupo() },
                                 enabled = !cargandoGrupo,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Actualizar") }
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Actualizar")
+                            }
                             OutlinedButton(
                                 onClick = { dialogoSalirGrupo = true },
                                 enabled = !cargandoGrupo,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Salir del grupo") }
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Icon(Icons.Filled.ExitToApp, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Salir del grupo")
+                            }
                         }
                     }
                 }
@@ -2343,17 +2843,157 @@ class MainActivity : ComponentActivity() {
                     style = MaterialTheme.typography.bodyMedium
                 )
                 // Lista completa también en esta pantalla, para gestionar el grupo.
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "Aparcamientos del grupo",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(24.dp))
+                TituloSeccion(IconoGrupo, "Aparcamientos del grupo")
+                Spacer(Modifier.height(10.dp))
                 ListaAparcamientosGrupo()
             }
         }
     }
+    /** Ajustes: tema claro/oscuro/sistema y unidades de distancia. */
+    @Composable
+    private fun ContenidoAjustes(padding: PaddingValues) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            VolverInicio()
+            Spacer(Modifier.height(8.dp))
+            TituloSeccion(Icons.Filled.Settings, "Ajustes")
+            Spacer(Modifier.height(16.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Tema",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    for ((valor, etiqueta) in listOf(
+                        TemaApp.SISTEMA to "Según el sistema",
+                        TemaApp.CLARO to "Claro",
+                        TemaApp.OSCURO to "Oscuro"
+                    )) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    temaApp = valor
+                                    AjustesStore.guardarTema(this@MainActivity, valor)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = temaApp == valor,
+                                onClick = {
+                                    temaApp = valor
+                                    AjustesStore.guardarTema(this@MainActivity, valor)
+                                }
+                            )
+                            Text(etiqueta, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            IconoRegla,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Unidades de distancia",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    for ((valor, etiqueta) in listOf(
+                        Unidades.METROS to "Metros y kilómetros",
+                        Unidades.PIES to "Pies y millas"
+                    )) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    unidades = valor
+                                    AjustesStore.guardarUnidades(this@MainActivity, valor)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = unidades == valor,
+                                onClick = {
+                                    unidades = valor
+                                    AjustesStore.guardarUnidades(this@MainActivity, valor)
+                                }
+                            )
+                            Text(etiqueta, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            IconoParking,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Dónde aparqué 2.2.0",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Guardado manual con un toque, flecha brújula hasta tu " +
+                            "coche, planta y plaza del parking, recordatorio de " +
+                            "zona azul/verde y grupo compartido. Sin cuentas y " +
+                            "sin ubicación en segundo plano.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
+    }
+
 }
 
 /**
@@ -2364,7 +3004,7 @@ class MainActivity : ComponentActivity() {
  */
 @Composable
 private fun FotoTarjeta(bitmap: Bitmap?, onAmpliar: (Bitmap) -> Unit) {
-    val forma = RoundedCornerShape(12.dp)
+    val forma = RoundedCornerShape(18.dp)
     if (bitmap == null) {
         Box(
             modifier = Modifier
@@ -2399,15 +3039,17 @@ private fun BotonesIrEliminar(onIr: () -> Unit, onEliminar: () -> Unit) {
     ) {
         Button(
             onClick = onIr,
-            modifier = Modifier.weight(1f).height(48.dp)
+            modifier = Modifier.weight(1f).height(48.dp),
+            shape = RoundedCornerShape(50)
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+            Icon(IconoNavegacion, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Ir")
         }
         OutlinedButton(
             onClick = onEliminar,
-            modifier = Modifier.weight(1f).height(48.dp)
+            modifier = Modifier.weight(1f).height(48.dp),
+            shape = RoundedCornerShape(50)
         ) {
             Icon(Icons.Filled.Delete, contentDescription = null)
             Spacer(Modifier.width(8.dp))
@@ -2496,6 +3138,197 @@ private fun formatearDistancia(metros: Float): String {
     } else {
         val km = String.format(Locale("es", "ES"), "%.1f", metros / 1000)
         "a $km km de ti"
+    }
+}
+
+/** Hora en formato HH:mm. */
+private fun formatearHora(millis: Long): String =
+    SimpleDateFormat("HH:mm", Locale("es", "ES")).format(Date(millis))
+
+/** Tiempo transcurrido legible: «hace 5 min», «hace 2 h 15 min», «hace 1 día». */
+private fun tiempoTranscurrido(desde: Long, ahora: Long): String {
+    val minutos = ((ahora - desde) / 60_000L).coerceAtLeast(0L)
+    return when {
+        minutos < 1L -> "ahora mismo"
+        minutos < 60L -> "hace $minutos min"
+        minutos < 24L * 60L -> {
+            val h = minutos / 60L
+            val m = minutos % 60L
+            if (m == 0L) "hace $h h" else "hace $h h $m min"
+        }
+        else -> {
+            val dias = minutos / (24L * 60L)
+            if (dias == 1L) "hace 1 día" else "hace $dias días"
+        }
+    }
+}
+
+/** Distancia según las unidades elegidas en Ajustes (m/km o pies/millas). */
+private fun formatearDistanciaUnidades(metros: Float, unidades: Unidades): String {
+    return if (unidades == Unidades.METROS) {
+        formatearDistanciaCorta(metros)
+    } else {
+        val pies = metros * 3.28084f
+        if (pies < 5280f) {
+            "${pies.toInt()} ft"
+        } else {
+            val millas = String.format(Locale("es", "ES"), "%.1f", pies / 5280f)
+            "$millas mi"
+        }
+    }
+}
+
+/**
+ * Azimut de la brújula del móvil en grados (0 = norte), con el sensor de
+ * vector de rotación. Sin permisos nuevos. Null si el móvil no tiene sensor.
+ */
+@Composable
+private fun recordarAzimut(): Float? {
+    val context = LocalContext.current
+    var azimut by remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(context) {
+        val sensores = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sensor = sensores.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (sensor == null) {
+            onDispose { }
+        } else {
+            val matriz = FloatArray(9)
+            val orientacion = FloatArray(3)
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    SensorManager.getRotationMatrixFromVector(matriz, event.values)
+                    SensorManager.getOrientation(matriz, orientacion)
+                    val grados = Math.toDegrees(orientacion[0].toDouble()).toFloat()
+                    val nuevo = (grados + 360f) % 360f
+                    // Suavizado simple para que la flecha no tiemble.
+                    val anterior = azimut
+                    azimut = if (anterior == null) {
+                        nuevo
+                    } else {
+                        var delta = nuevo - anterior
+                        if (delta > 180f) delta -= 360f
+                        if (delta < -180f) delta += 360f
+                        (anterior + delta * 0.25f + 360f) % 360f
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            }
+            sensores.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+            onDispose { sensores.unregisterListener(listener) }
+        }
+    }
+    return azimut
+}
+
+/** Chip redondeado con icono para datos de una tarjeta (planta, plaza…). */
+@Composable
+private fun ChipDato(icono: ImageVector, texto: String, destacado: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (destacado) {
+                    MaterialTheme.colorScheme.tertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            icono,
+            contentDescription = null,
+            modifier = Modifier.size(17.dp),
+            tint = if (destacado) {
+                MaterialTheme.colorScheme.onTertiaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            texto,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (destacado) {
+                MaterialTheme.colorScheme.onTertiaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
+        )
+    }
+}
+
+/** Cabecera de sección con icono en círculo y título. */
+@Composable
+private fun TituloSeccion(icono: ImageVector, texto: String, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icono,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            texto,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+/** Estado vacío cuidado: icono grande en círculo, título y explicación. */
+@Composable
+private fun EstadoVacio(icono: ImageVector, titulo: String, texto: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    icono,
+                    contentDescription = null,
+                    modifier = Modifier.size(38.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                titulo,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                texto,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
     }
 }
 

@@ -23,7 +23,10 @@ import org.json.JSONObject
  *             del registro ("" si no tiene coche)
  * @param cocheMarca marca del coche elegido, como texto ("" si no tiene
  *             marca o no tiene coche)
- * @param planta planta del parking ("-3".."2"; "" si no se indicó)
+ * @param planta planta del parking ("-4".."5"; "" si no se indicó)
+ * @param plaza número de plaza del parking ("" si no se indicó)
+ * @param limite hora límite de zona azul/verde en milisegundos epoch
+ *               (0 si no hay recordatorio)
  */
 data class Spot(
     val id: Long,
@@ -36,7 +39,9 @@ data class Spot(
     val cocheId: Long = 0,
     val cocheNombre: String = "",
     val cocheMarca: String = "",
-    val planta: String = ""
+    val planta: String = "",
+    val plaza: String = "",
+    val limite: Long = 0L
 )
 
 /** Guardado local de los aparcamientos en SharedPreferences como array JSON. */
@@ -69,7 +74,9 @@ object SpotStore {
                             cocheId = o.optLong("car_id", 0),
                             cocheNombre = o.optString("car_name", ""),
                             cocheMarca = o.optString("car_brand", ""),
-                            planta = o.optString("floor", "")
+                            planta = o.optString("floor", ""),
+                            plaza = o.optString("spot_number", ""),
+                            limite = o.optLong("deadline", 0L)
                         )
                     )
                 }
@@ -98,6 +105,8 @@ object SpotStore {
                     put("car_name", s.cocheNombre)
                     put("car_brand", s.cocheMarca)
                     put("floor", s.planta)
+                    put("spot_number", s.plaza)
+                    put("deadline", s.limite)
                 }
             )
         }

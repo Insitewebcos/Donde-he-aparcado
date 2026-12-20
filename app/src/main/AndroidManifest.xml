@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Recordatorio zona azul/verde (se pide en contexto al guardar con
+         hora límite; si se deniega, la app sigue funcionando igual). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -21,12 +25,45 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.DondeAparque">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Widget de inicio y mosaico de ajustes rápidos: guardar con un toque. -->
+        <receiver
+            android:name=".WidgetGuardar"
+            android:exported="true"
+            android:label="Guardar dónde aparco">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_guardar_info" />
+        </receiver>
+
+        <service
+            android:name=".MosaicoGuardar"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Guardar dónde aparco"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+
+        <!-- Aviso del recordatorio de zona azul/verde. -->
+        <receiver
+            android:name=".RecordatorioReceiver"
+            android:exported="false" />
 
         <!-- Para pasarle a la cámara dónde escribir la foto (almacenamiento privado). -->
         <provider

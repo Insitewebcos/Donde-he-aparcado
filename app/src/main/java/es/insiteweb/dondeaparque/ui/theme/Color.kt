@@ -3,19 +3,32 @@ package es.insiteweb.dondeaparque.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// Paleta muestreada del icono elegido (opción 1, v1.1):
-// degradado turquesa -> azul profundo del pin con coche.
-val Turquesa = Color(0xFF02D4B6)        // parte superior del icono
-val TurquesaMedio = Color(0xFF09ADA8)   // zona media-alta del icono
-val AzulMedio = Color(0xFF0E8099)       // zona media: primario sólido (texto blanco 4,8:1)
-val Azul = Color(0xFF0C5185)            // zona media-baja del icono
-val AzulProfundo = Color(0xFF082B7D)    // parte inferior del icono
-val FondoClaro = Color(0xFFF2F9FA)
-val ContenedorClaro = Color(0xFFD2EEF0)
-val ContenedorSecundario = Color(0xFFD9F2F0)
-val TextoOscuro = Color(0xFF102A33)
+// Identidad «Dónde aparqué» (v2.2): petróleo/turquesa del icono, evolucionado
+// con un acento cálido ámbar para acciones y avisos, y verde para
+// confirmaciones («ya tengo el coche», llegada). Paleta propia, no la de
+// Parkunio (azul eléctrico + amarillo).
+val Turquesa = Color(0xFF02C9B0)        // parte superior del icono
+val TurquesaMedio = Color(0xFF0AA79B)   // zona media-alta del icono
+val Petroleo = Color(0xFF0B6E7E)        // primario sólido (texto blanco 5,6:1)
+val PetroleoOscuro = Color(0xFF074A5C)  // zona media-baja del icono
+val AzulProfundo = Color(0xFF062F4A)    // parte inferior del icono
+val Ambar = Color(0xFFF2A93B)           // acento cálido: avisos y destacados
+val AmbarOscuro = Color(0xFF9A5B00)     // ámbar legible sobre claro
+val Verde = Color(0xFF1E8E5A)           // confirmaciones
+val VerdeClaro = Color(0xFFD8F2E3)
+val FondoClaro = Color(0xFFF0F7F7)
+val ContenedorClaro = Color(0xFFCDECEF)
+val ContenedorSecundario = Color(0xFFD6F0EA)
+val ContenedorAmbar = Color(0xFFFCE8C8)
+val TextoOscuro = Color(0xFF0E2A33)
+val TextoSuave = Color(0xFF45646E)
 
-/** Degradado del icono (turquesa -> azul profundo) para el botón principal. */
+/** Degradado principal (turquesa -> petróleo -> azul profundo) del icono. */
 val DegradadoPrincipal = Brush.horizontalGradient(
-    listOf(Turquesa, AzulProfundo)
+    listOf(Turquesa, Petroleo, AzulProfundo)
+)
+
+/** Degradado vertical para la tarjeta de distancia/brújula. */
+val DegradadoTarjeta = Brush.verticalGradient(
+    listOf(Petroleo, AzulProfundo)
 )
