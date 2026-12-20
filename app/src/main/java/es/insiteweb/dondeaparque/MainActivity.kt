@@ -3231,6 +3231,21 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                if (HiddenGroupSpots.load(this@MainActivity, grupo!!.code).isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            HiddenGroupSpots.clear(this@MainActivity, grupo!!.code)
+                            actualizarGrupo()
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Mostrar aparcamientos eliminados de mi vista")
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Pasa el código a quien quieras que se una: en su móvil, " +
