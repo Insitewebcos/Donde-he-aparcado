@@ -1571,37 +1571,115 @@ class MainActivity : ComponentActivity() {
                 )
             },
             bottomBar = {
-                // Navegación inferior del diseño Figma: Inicio/Coches/Grupo/Historial.
-                // Ajustes queda en el menú hamburguesa de la cabecera.
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    val destinos = listOf(
-                        Triple(Pantalla.INICIO, IconoParking, "Inicio"),
-                        Triple(Pantalla.COCHES, IconoCoche, "Vehículos"),
-                        Triple(Pantalla.GRUPO, IconoGrupo, "Grupo"),
-                        Triple(Pantalla.HISTORIAL, IconoHistorial, "Historial")
-                    )
-                    for ((destino, icono, etiqueta) in destinos) {
-                        NavigationBarItem(
-                            selected = pantalla == destino,
-                            onClick = {
-                                pantalla = destino
-                                // Al abrir Coches/Grupo, datos del grupo al día.
-                                if (destino == Pantalla.COCHES && grupo != null) {
-                                    sincronizarCochesGrupo()
+                // Barra inferior: Inicio/Vehículos, botón central naranja
+                // «Guardar dónde aparco» rompiendo la línea recta del menú,
+                // y Grupo/Historial. Ajustes queda en el menú hamburguesa.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(top = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val destinos = listOf(
+                            Triple(Pantalla.INICIO, IconoParking, "Inicio"),
+                            Triple(Pantalla.COCHES, IconoCoche, "Vehículos"),
+                            null,
+                            Triple(Pantalla.GRUPO, IconoGrupo, "Grupo"),
+                            Triple(Pantalla.HISTORIAL, IconoHistorial, "Historial")
+                        )
+                        for (destinoTriple in destinos) {
+                            if (destinoTriple == null) {
+                                // Hueco central para el botón flotante.
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                val (destino, icono, etiqueta) = destinoTriple
+                                val seleccionado = pantalla == destino
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            pantalla = destino
+                                            if (destino == Pantalla.COCHES && grupo != null) {
+                                                sincronizarCochesGrupo()
+                                            }
+                                            if (destino == Pantalla.GRUPO && grupo != null) {
+                                                actualizarGrupo()
+                                            }
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                if (seleccionado) ContenedorAmbar
+                                                else Color.Transparent
+                                            )
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            icono,
+                                            contentDescription = etiqueta,
+                                            tint = if (seleccionado) CoralOscuro
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        etiqueta,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (seleccionado) CoralOscuro
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, softWrap = false
+                                    )
                                 }
-                                if (destino == Pantalla.GRUPO && grupo != null) {
-                                    actualizarGrupo()
-                                }
-                            },
-                            icon = { Icon(icono, contentDescription = etiqueta) },
-                            label = { Text(etiqueta, maxLines = 1, softWrap = false) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = CoralOscuro,
-                                selectedTextColor = CoralOscuro,
-                                indicatorColor = ContenedorAmbar,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        }
+                    }
+                    // Botón central: círculo naranja elevado sobre la barra.
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = (-22).dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(DegradadoPrincipal)
+                                .border(
+                                    4.dp,
+                                    MaterialTheme.colorScheme.surface,
+                                    CircleShape
+                                )
+                                .clickable(enabled = !buscando) {
+                                    pantalla = Pantalla.INICIO
+                                    guardarAparcamiento()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                IconoParking,
+                                contentDescription = "Guardar dónde aparco",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
                             )
+                        }
+                        Text(
+                            "Guardar",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = CoralOscuro,
+                            maxLines = 1, softWrap = false
                         )
                     }
                 }
@@ -1983,16 +2061,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-
-                    // CTA principal del diseño: guardar dónde aparco.
-                    Spacer(Modifier.height(16.dp))
-                    BotonPrincipal(
-                        texto = "Guardar dónde aparco",
-                        icono = IconoParking,
-                        onClick = { guardarAparcamiento() },
-                        enabled = !buscando,
-                        modifier = Modifier.fillMaxWidth()
-                    )
 
                     if (grupo != null) {
                         Spacer(Modifier.height(24.dp))
