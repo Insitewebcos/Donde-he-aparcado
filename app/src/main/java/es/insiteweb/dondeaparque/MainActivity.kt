@@ -414,9 +414,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Aparcamiento activo elegido en Inicio (o el más reciente si no hay elección válida). */
-    private fun spotSeleccionado(): Spot? =
-        aparcamientosActivos().firstOrNull { it.id == seleccionadoId }
-            ?: aparcamientosActivos().firstOrNull()
+    private fun spotSeleccionado(): Spot? {
+        val activos = aparcamientosActivos()
+        return activos.firstOrNull { it.id == seleccionadoId }
+            ?: activos.singleOrNull()
+    }
 
     private fun iniciarUbicacionEnVivo() {
         if (!tienePermiso()) return
@@ -1614,7 +1616,7 @@ class MainActivity : ComponentActivity() {
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Top
                 ) {
-                    if (actual == null) {
+                    if (activos.isEmpty()) {
                         // Héroe vacío: mismo degradado, sin distancia todavía.
                         Box(
                             modifier = Modifier
@@ -1671,7 +1673,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(8.dp))
                         for (activo in activos) {
-                            val elegido = activo.id == actual.id
+                            val elegido = activo.id == actual?.id
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1740,16 +1742,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        HeroeDistancia(
-                            metros = distanciaMetrosActual,
-                            rumbo = rumboActual,
-                            rumboGrados = rumboGradosActual,
-                            haLlegado = haLlegado,
-                            unidades = unidades,
-                            ahora = ahora,
-                            onActualizar = { actualizarDistanciaFresca() }
-                        )
                     }
 
                     if (buscando) {
@@ -1774,6 +1766,93 @@ class MainActivity : ComponentActivity() {
                             )
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
+                                // Cabecera del detalle: icono del tipo y nombre/marca.
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        iconoVehiculo(
+                                            TipoVehiculo.desdeClave(actual.cocheTipo)
+                                        ),
+                                        contentDescription = null,
+                                        tint = Petroleo,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        textoCoche(actual.cocheNombre, actual.cocheMarca)
+                                            .ifBlank { "Vehículo" },
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { actualizarDistanciaFresca() }) {
+                                        Icon(
+                                            Icons.Filled.Refresh,
+                                            contentDescription = "Actualizar distancia"
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                // Brújula y distancia compactas, sin bloque héroe.
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val azimut = recordarAzimut()
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .background(VerdeClaro),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (haLlegado) {
+                                            Icon(
+                                                Icons.Filled.CheckCircle,
+                                                contentDescription = "Ya estás junto al vehículo",
+                                                tint = Verde,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                IconoNavegacion,
+                                                contentDescription = "Flecha hacia tu vehículo",
+                                                tint = Coral,
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .rotate(
+                                                        if (azimut != null && rumboGradosActual != null) {
+                                                            rumboGradosActual!! - azimut
+                                                        } else {
+                                                            rumboGradosActual ?: 0f
+                                                        }
+                                                    )
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            when {
+                                                haLlegado -> "¡Aquí está tu vehículo!"
+                                                distanciaMetrosActual != null ->
+                                                    formatearDistanciaUnidades(
+                                                        distanciaMetrosActual!!, unidades
+                                                    )
+                                                else -> "Distancia sin calcular"
+                                            },
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            if (distanciaMetrosActual != null && !haLlegado) {
+                                                "${minutosAndando(distanciaMetrosActual!!)} min andando" +
+                                                    (rumboActual?.let { " · rumbo $it" } ?: "")
+                                            } else {
+                                                "Pulsa actualizar para calcular la distancia"
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
                                 // Foto solo si la hay: sin foto no se ocupa pantalla.
                                 if (actual.foto.isNotBlank()) {
                                     Box {
@@ -1815,9 +1894,6 @@ class MainActivity : ComponentActivity() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (cocheActual.isNotBlank()) {
-                                        ChipDato(IconoCoche, cocheActual)
-                                    }
                                     ChipDato(
                                         IconoReloj,
                                         tiempoTranscurrido(actual.fechaHora, ahora)
