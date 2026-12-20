@@ -90,6 +90,10 @@ object SpotStore {
     /** Guarda la lista completa (se recorta a los últimos [MAX_SPOTS]). */
     fun save(context: Context, spots: List<Spot>) {
         val recortados = spots.sortedByDescending { it.fechaHora }.take(MAX_SPOTS)
+        val idsConservados = recortados.map { it.id }.toHashSet()
+        for (s in spots) {
+            if (s.id !in idsConservados) PhotoStore.delete(context, s.id)
+        }
         val array = JSONArray()
         for (s in recortados) {
             array.put(

@@ -19,7 +19,8 @@ import java.util.Locale
  * la hora límite indicada al guardar, con vibración. Sin permisos sensibles:
  * alarma inexacta (setAndAllowWhileIdle) y POST_NOTIFICATIONS pedido en
  * contexto al guardar con recordatorio; si se deniega, la app sigue igual
- * (solo no llega el aviso).
+ * (solo no llega el aviso). Tras un reinicio se vuelve a programar desde
+ * el aparcamiento actual.
  */
 object Recordatorio {
 
@@ -30,6 +31,7 @@ object Recordatorio {
 
     private fun pendingIntent(context: Context, limite: Long): PendingIntent {
         val intent = Intent(context, RecordatorioReceiver::class.java).apply {
+            action = RecordatorioReceiver.ACTION_AVISO
             putExtra(RecordatorioReceiver.EXTRA_LIMITE, limite)
         }
         return PendingIntent.getBroadcast(
@@ -41,8 +43,14 @@ object Recordatorio {
     /** Programa el aviso 10 min antes de [limite] (si aún queda margen). */
     fun programar(context: Context, limite: Long) {
         if (limite <= 0L) return
+        val ahora = System.currentTimeMillis()
+        if (limite <= ahora) return
         val aviso = limite - MINUTOS_ANTES * 60_000L
-        if (aviso <= System.currentTimeMillis()) return
+        if (aviso <= ahora) {
+            // Ya estamos en la ventana de aviso (p. ej. tras un reinicio).
+            mostrar(context, limite)
+            return
+        }
         val alarmas = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         try {
             alarmas.setAndAllowWhileIdle(
@@ -51,6 +59,12 @@ object Recordatorio {
         } catch (_: Exception) {
             // Sin alarma no pasa nada: el recordatorio es una ayuda, no un requisito.
         }
+    }
+
+    /** Vuelve a dejar el aviso del aparcamiento actual tras un reinicio. */
+    fun reprogramarTrasReinicio(context: Context) {
+        val actual = SpotStore.load(context).firstOrNull() ?: return
+        programar(context, actual.limite)
     }
 
     /** Cancela el aviso pendiente (al recoger el coche o guardar otro). */
@@ -111,10 +125,15 @@ object Recordatorio {
 /** Receptor de la alarma del recordatorio. */
 class RecordatorioReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        Recordatorio.mostrar(context, intent.getLongExtra(EXTRA_LIMITE, 0L))
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED -> Recordatorio.reprogramarTrasReinicio(context)
+            ACTION_AVISO, null ->
+                Recordatorio.mostrar(context, intent.getLongExtra(EXTRA_LIMITE, 0L))
+        }
     }
 
     companion object {
         const val EXTRA_LIMITE = "limite"
+        const val ACTION_AVISO = "es.insiteweb.dondeaparque.RECORDATORIO"
     }
 }

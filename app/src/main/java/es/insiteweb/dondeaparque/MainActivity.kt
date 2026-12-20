@@ -341,18 +341,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Widget/mosaico: guardar con un toque nada más abrir.
-        if (intent?.getBooleanExtra(EXTRA_GUARDAR, false) == true) {
-            guardarAparcamiento()
-        }
+        consumirGuardadoDesdeWidget(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_GUARDAR, false)) {
-            pantalla = Pantalla.INICIO
-            guardarAparcamiento()
-        }
+        consumirGuardadoDesdeWidget(intent)
+    }
+
+    /**
+     * El extra del widget/mosaico se consume al usarlo: si no, una rotación
+     * o recreación de la Activity volvería a disparar el guardado.
+     */
+    private fun consumirGuardadoDesdeWidget(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_GUARDAR, false) != true) return
+        intent.removeExtra(EXTRA_GUARDAR)
+        pantalla = Pantalla.INICIO
+        guardarAparcamiento()
     }
 
     override fun onResume() {
@@ -386,17 +392,14 @@ class MainActivity : ComponentActivity() {
 
     private fun iniciarUbicacionEnVivo() {
         if (!tienePermiso()) return
+        val proveedores = proveedoresUbicacion()
+        if (proveedores.isEmpty()) return
         try {
-            val proveedor = when {
-                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
-                    LocationManager.GPS_PROVIDER
-                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
-                    LocationManager.NETWORK_PROVIDER
-                else -> return
+            for (proveedor in proveedores) {
+                locationManager.requestLocationUpdates(
+                    proveedor, 3_000L, 2f, listenerEnVivo, Looper.getMainLooper()
+                )
             }
-            locationManager.requestLocationUpdates(
-                proveedor, 3_000L, 2f, listenerEnVivo, Looper.getMainLooper()
-            )
         } catch (_: Exception) {
         }
     }
@@ -477,60 +480,74 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Pide una única posición: primero GPS y si no está disponible, red.
-     * Si en [TIMEOUT_MS] no hay fix, usa la última posición conocida;
-     * si tampoco la hay, devuelve null.
+     * GPS y red a la vez (el primero que responda gana): en un parking
+     * cubierto el GPS suele fallar y la red sí da un fix. Si en [TIMEOUT_MS]
+     * no hay ninguno, usa la última posición conocida; si tampoco la hay,
+     * devuelve null.
      */
     private fun obtenerUbicacionUnaVez(onResult: (Location?) -> Unit) {
         buscando = true
         var terminado = false
+        var listener: LocationListener? = null
 
         fun terminar(ubicacion: Location?) {
             if (terminado) return
             terminado = true
             buscando = false
             handler.removeCallbacksAndMessages(null)
+            listener?.let {
+                try {
+                    locationManager.removeUpdates(it)
+                } catch (_: Exception) {
+                }
+            }
             onResult(ubicacion)
         }
 
-        val listener = object : LocationListener {
+        listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                try {
-                    locationManager.removeUpdates(this)
-                } catch (_: Exception) {
-                }
                 terminar(location)
             }
         }
 
         // Timeout: si no llega fix, última posición conocida o error.
         handler.postDelayed({
-            try {
-                locationManager.removeUpdates(listener)
-            } catch (_: Exception) {
-            }
             terminar(ultimaPosicionConocida())
         }, TIMEOUT_MS)
 
         try {
-            val proveedor = when {
-                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
-                    LocationManager.GPS_PROVIDER
-                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
-                    LocationManager.NETWORK_PROVIDER
-                else -> null
-            }
-            if (proveedor == null) {
+            val proveedores = proveedoresUbicacion()
+            if (proveedores.isEmpty()) {
                 // Sin proveedores activos: probar directamente con lo conocido.
                 terminar(ultimaPosicionConocida())
                 return
             }
-            locationManager.requestSingleUpdate(proveedor, listener, Looper.getMainLooper())
+            val escuchando = listener ?: return
+            for (proveedor in proveedores) {
+                locationManager.requestLocationUpdates(
+                    proveedor, 0L, 0f, escuchando, Looper.getMainLooper()
+                )
+            }
         } catch (e: SecurityException) {
             terminar(null)
         } catch (e: Exception) {
             terminar(ultimaPosicionConocida())
         }
+    }
+
+    /** Proveedores activos: GPS y red, para acertar también bajo techo. */
+    private fun proveedoresUbicacion(): List<String> {
+        val lista = mutableListOf<String>()
+        try {
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lista.add(LocationManager.GPS_PROVIDER)
+            }
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lista.add(LocationManager.NETWORK_PROVIDER)
+            }
+        } catch (_: Exception) {
+        }
+        return lista
     }
 
     /** Última posición conocida por el sistema (GPS primero, luego red). */
@@ -607,7 +624,6 @@ class MainActivity : ComponentActivity() {
         if (spot.nota.isNotBlank()) partes.add(spot.nota)
         if (spot.planta.isNotBlank()) partes.add("Planta ${spot.planta}")
         if (spot.plaza.isNotBlank()) partes.add("Plaza ${spot.plaza}")
-        if (spot.plaza.isNotBlank()) partes.add("Plaza ${spot.plaza}")
         return partes.joinToString(" · ")
     }
 
@@ -637,6 +653,7 @@ class MainActivity : ComponentActivity() {
     private fun compartirSpot(spot: Spot) {
         val partes = mutableListOf("Mi coche está aparcado aquí: ${tituloSpot(spot)}")
         if (spot.planta.isNotBlank()) partes.add("Planta ${spot.planta}")
+        if (spot.plaza.isNotBlank()) partes.add("Plaza ${spot.plaza}")
         if (spot.nota.isNotBlank()) partes.add("Nota: ${spot.nota}")
         partes.add(
             "https://www.google.com/maps/search/?api=1&query=" +

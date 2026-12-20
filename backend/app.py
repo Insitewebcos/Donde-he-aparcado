@@ -132,12 +132,16 @@ DB = get_db()
 
 
 def new_code():
+    """Genera e inserta un código libre en el mismo lock (evita duplicados)."""
     for _ in range(20):
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
-        with _db_lock:
-            exists = DB.execute("SELECT 1 FROM groups WHERE code = ?", (code,)).fetchone()
-        if not exists:
+        try:
+            with _db_lock:
+                DB.execute("INSERT INTO groups (code) VALUES (?)", (code,))
+                DB.commit()
             return code
+        except sqlite3.IntegrityError:
+            continue
     raise RuntimeError("no se pudo generar un código libre")
 
 
@@ -346,9 +350,6 @@ class Handler(BaseHTTPRequestHandler):
             except RuntimeError:
                 self.send_json(500, {"error": "could not generate code"})
                 return
-            with _db_lock:
-                DB.execute("INSERT INTO groups (code) VALUES (?)", (code,))
-                DB.commit()
             self.send_json(201, {"code": code})
             return
         m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/spots/(\d+)/photo", path)
