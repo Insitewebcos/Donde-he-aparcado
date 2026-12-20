@@ -202,7 +202,30 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # sin logs ruidosos
         pass
 
+    def _discard_unread_body(self):
+        # HTTP/1.1 reutiliza la conexión: si una ruta responde sin leer el
+        # cuerpo (p. ej. POST /api/groups), esos bytes se interpretarían como
+        # el método de la siguiente petición («{}GET» -> 501) y romperían la
+        # subida/descarga siguiente del grupo. Consumir siempre lo no leído.
+        if getattr(self, "_body_done", True):
+            return
+        self._body_done = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return
+        if length > MAX_PHOTO_BYTES:
+            self.close_connection = True
+            return
+        try:
+            self.rfile.read(length)
+        except OSError:
+            self.close_connection = True
+
     def send_json(self, status, payload):
+        self._discard_unread_body()
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -212,6 +235,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def send_bytes(self, status, body, content_type):
+        self._discard_unread_body()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -223,6 +247,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > MAX_BODY_BYTES:
             return None
+        self._body_done = True
         try:
             return json.loads(self.rfile.read(length).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -232,6 +257,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > max_bytes:
             return None
+        self._body_done = True
         try:
             return self.rfile.read(length)
         except (OSError, ValueError):
@@ -271,6 +297,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- rutas ----------------------------------------------------------
     def do_GET(self):
+        self._body_done = False
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path == "/health":
             self.send_json(200, {"status": "ok"})
@@ -343,6 +370,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        self._body_done = False
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path == "/api/groups":
             try:
@@ -462,6 +490,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def do_PUT(self):
+        self._body_done = False
         path = urlparse(self.path).path.rstrip("/") or "/"
         m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/cars/(\d+)", path)
         if not m:
@@ -503,6 +532,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, car_to_dict(row))
 
     def do_DELETE(self):
+        self._body_done = False
         path = urlparse(self.path).path.rstrip("/") or "/"
         m = re.fullmatch(r"/api/groups/([A-Za-z0-9]+)/cars/(\d+)", path)
         if not m:
@@ -534,6 +564,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"deleted": True, "already_deleted": cur.rowcount == 0})
 
     def do_OPTIONS(self):
+        self._body_done = False
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")

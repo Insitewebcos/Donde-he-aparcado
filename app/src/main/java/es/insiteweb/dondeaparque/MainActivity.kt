@@ -1895,7 +1895,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "Aparcamiento guardado",
+                            "Guardar nuevo aparcamiento",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
