@@ -104,6 +104,11 @@ def get_db():
         conn.execute("ALTER TABLE spots ADD COLUMN car_name TEXT NOT NULL DEFAULT ''")
     if "car_brand" not in cols:
         conn.execute("ALTER TABLE spots ADD COLUMN car_brand TEXT NOT NULL DEFAULT ''")
+    # Migración v2.3.1: tipo de vehículo por spot.
+    if "car_type" not in cols:
+        conn.execute(
+            "ALTER TABLE spots ADD COLUMN car_type TEXT NOT NULL DEFAULT 'coche'"
+        )
     # Migración v2.0: coches compartidos del grupo. Tabla nueva; las BD ya
     # creadas la ganan al arrancar y los clientes antiguos ni la tocan.
     conn.execute(
@@ -119,6 +124,12 @@ def get_db():
            )"""
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_cars_group ON cars(group_code, id)")
+    # Migración v2.3.1: tipo de vehículo en los coches del grupo.
+    car_cols = [r[1] for r in conn.execute("PRAGMA table_info(cars)").fetchall()]
+    if "type" not in car_cols:
+        conn.execute(
+            "ALTER TABLE cars ADD COLUMN type TEXT NOT NULL DEFAULT 'coche'"
+        )
     # Nombre único por grupo entre coches vivos (sin distinguir mayúsculas).
     conn.execute(
         """CREATE UNIQUE INDEX IF NOT EXISTS idx_cars_group_name
@@ -175,6 +186,7 @@ def spot_to_dict(row):
         spot["car_name"] = row["car_name"]
         if row["car_brand"]:
             spot["car_brand"] = row["car_brand"]
+        spot["car_type"] = row["car_type"] or "coche"
     return spot
 
 
@@ -183,6 +195,7 @@ def car_to_dict(row):
         "id": row["id"],
         "name": row["name"],
         "brand": row["brand"],
+        "type": row["type"] or "coche",
         "created_by": row["created_by"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -279,9 +292,13 @@ class Handler(BaseHTTPRequestHandler):
         name = str(data.get("name") or "").strip()[:200]
         if not name:
             return None
+        tipo = str(data.get("type") or "coche").strip().lower()
+        if tipo not in ("coche", "moto", "furgoneta", "autocaravana", "camper", "camion"):
+            tipo = "coche"
         return {
             "name": name,
             "brand": str(data.get("brand") or "").strip()[:200],
+            "type": tipo,
             "created_by": str(data.get("created_by") or "").strip()[:200],
         }
 
@@ -441,14 +458,20 @@ class Handler(BaseHTTPRequestHandler):
                 "address": str(data.get("address") or "")[:500],
                 "car_name": str(data.get("car_name") or "")[:200],
                 "car_brand": str(data.get("car_brand") or "")[:200],
+                "car_type": (
+                    str(data.get("car_type") or "coche").strip().lower()
+                    if str(data.get("car_type") or "coche").strip().lower()
+                    in ("coche", "moto", "furgoneta", "autocaravana", "camper", "camion")
+                    else "coche"
+                ),
             }
             with _db_lock:
                 cur = DB.execute(
                     """INSERT INTO spots (group_code, name, lat, lng, time, note, address,
-                                         car_name, car_brand)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                         car_name, car_brand, car_type)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (code, spot["name"], spot["lat"], spot["lng"], spot["time"], spot["note"], spot["address"],
-                     spot["car_name"], spot["car_brand"]),
+                     spot["car_name"], spot["car_brand"], spot["car_type"]),
                 )
                 DB.commit()
                 row = DB.execute("SELECT * FROM spots WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -472,9 +495,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with _db_lock:
                     cur = DB.execute(
-                        """INSERT INTO cars (group_code, name, brand, created_by)
-                           VALUES (?, ?, ?, ?)""",
-                        (code, car["name"], car["brand"], car["created_by"]),
+                        """INSERT INTO cars (group_code, name, brand, type, created_by)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (code, car["name"], car["brand"], car["type"], car["created_by"]),
                     )
                     DB.commit()
                     row = DB.execute("SELECT * FROM cars WHERE id = ?",
@@ -514,10 +537,10 @@ class Handler(BaseHTTPRequestHandler):
             with _db_lock:
                 cur = DB.execute(
                     """UPDATE cars
-                       SET name = ?, brand = ?,
+                       SET name = ?, brand = ?, type = ?,
                            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
                        WHERE id = ? AND group_code = ? AND deleted_at = ''""",
-                    (car["name"], car["brand"], car_id, code),
+                    (car["name"], car["brand"], car["type"], car_id, code),
                 )
                 DB.commit()
                 row = DB.execute("SELECT * FROM cars WHERE id = ?", (car_id,)).fetchone()

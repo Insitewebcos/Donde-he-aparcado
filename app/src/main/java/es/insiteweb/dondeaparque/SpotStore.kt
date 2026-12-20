@@ -39,6 +39,7 @@ data class Spot(
     val cocheId: Long = 0,
     val cocheNombre: String = "",
     val cocheMarca: String = "",
+    val cocheTipo: String = "coche",
     val planta: String = "",
     val plaza: String = "",
     val limite: Long = 0L
@@ -74,6 +75,7 @@ object SpotStore {
                             cocheId = o.optLong("car_id", 0),
                             cocheNombre = o.optString("car_name", ""),
                             cocheMarca = o.optString("car_brand", ""),
+                            cocheTipo = o.optString("car_type", "coche"),
                             planta = o.optString("floor", ""),
                             plaza = o.optString("spot_number", ""),
                             limite = o.optLong("deadline", 0L)
@@ -108,6 +110,7 @@ object SpotStore {
                     put("car_id", s.cocheId)
                     put("car_name", s.cocheNombre)
                     put("car_brand", s.cocheMarca)
+                    put("car_type", s.cocheTipo)
                     put("floor", s.planta)
                     put("spot_number", s.plaza)
                     put("deadline", s.limite)

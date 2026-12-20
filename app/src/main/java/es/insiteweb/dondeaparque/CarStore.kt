@@ -16,10 +16,26 @@ import org.json.JSONObject
  * @param creadoPor nombre de quien lo dio de alta en el grupo ("" en local)
  * @param pendiente true si el alta aún no se ha podido subir al grupo
  */
+/** Tipo de vehículo, con su etiqueta visible. */
+enum class TipoVehiculo(val etiqueta: String, val clave: String) {
+    COCHE("Coche", "coche"),
+    MOTO("Moto", "moto"),
+    FURGONETA("Furgoneta", "furgoneta"),
+    AUTOCARAVANA("Autocaravana", "autocaravana"),
+    CAMPER("Camper", "camper"),
+    CAMION("Camión", "camion");
+
+    companion object {
+        fun desdeClave(clave: String): TipoVehiculo =
+            entries.firstOrNull { it.clave == clave.trim().lowercase() } ?: COCHE
+    }
+}
+
 data class Car(
     val id: Long,
     val nombre: String,
     val marca: String = "",
+    val tipo: TipoVehiculo = TipoVehiculo.COCHE,
     val creadoPor: String = "",
     val pendiente: Boolean = false
 )
@@ -53,7 +69,8 @@ object CarStore {
                         Car(
                             id = o.optLong("id"),
                             nombre = nombre,
-                            marca = o.optString("brand", "").trim()
+                            marca = o.optString("brand", "").trim(),
+                            tipo = TipoVehiculo.desdeClave(o.optString("type", "coche"))
                         )
                     )
                 }
@@ -73,6 +90,7 @@ object CarStore {
                     put("id", c.id)
                     put("name", c.nombre)
                     put("brand", c.marca)
+                    put("type", c.tipo.clave)
                 }
             )
         }

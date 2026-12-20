@@ -18,7 +18,8 @@ data class PendingCarOp(
     val tipo: String,
     val carId: Long,
     val nombre: String = "",
-    val marca: String = ""
+    val marca: String = "",
+    val tipoVehiculo: String = "coche"
 )
 
 /**
@@ -53,6 +54,7 @@ object GroupCarStore {
                             id = o.optLong("id"),
                             nombre = nombre,
                             marca = o.optString("brand", "").trim(),
+                            tipo = TipoVehiculo.desdeClave(o.optString("type", "coche")),
                             creadoPor = o.optString("created_by", "").trim(),
                             pendiente = o.optBoolean("pending", false)
                         )
@@ -72,6 +74,7 @@ object GroupCarStore {
                     put("id", c.id)
                     put("name", c.nombre)
                     put("brand", c.marca)
+                    put("type", c.tipo.clave)
                     put("created_by", c.creadoPor)
                     put("pending", c.pendiente)
                 }
@@ -94,7 +97,8 @@ object GroupCarStore {
                             tipo = o.optString("type", ""),
                             carId = o.optLong("car_id"),
                             nombre = o.optString("name", ""),
-                            marca = o.optString("brand", "")
+                            marca = o.optString("brand", ""),
+                            tipoVehiculo = o.optString("vehicle_type", "coche")
                         )
                     )
                 }
@@ -113,6 +117,7 @@ object GroupCarStore {
                     put("car_id", op.carId)
                     put("name", op.nombre)
                     put("brand", op.marca)
+                    put("vehicle_type", op.tipoVehiculo)
                 }
             )
         }

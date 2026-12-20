@@ -26,7 +26,8 @@ data class GroupSpot(
     val direccion: String = "",
     val photoUrl: String = "",
     val cocheNombre: String = "",
-    val cocheMarca: String = ""
+    val cocheMarca: String = "",
+    val cocheTipo: String = "coche"
 )
 
 /**
@@ -77,6 +78,7 @@ object GroupApi {
                 put("address", spot.direccion)
                 put("car_name", spot.cocheNombre)
                 put("car_brand", spot.cocheMarca)
+                put("car_type", spot.cocheTipo)
             }.toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             checkOk(conn, "subir el aparcamiento al grupo")
@@ -136,7 +138,8 @@ object GroupApi {
                                 if (it.isBlank()) "" else GROUP_API_BASE_URL + it
                             },
                             cocheNombre = o.optString("car_name", ""),
-                            cocheMarca = o.optString("car_brand", "")
+                            cocheMarca = o.optString("car_brand", ""),
+                            cocheTipo = o.optString("car_type", "coche")
                         )
                     )
                 }
@@ -167,13 +170,14 @@ object GroupApi {
      * Si el nombre ya existe (409), devuelve el coche que ya había:
      * para la migración y las subidas en cola, el resultado es el mismo.
      */
-    fun createCar(code: String, nombre: String, marca: String, creadoPor: String): Result<Car> =
+    fun createCar(code: String, nombre: String, marca: String, creadoPor: String, tipo: TipoVehiculo = TipoVehiculo.COCHE): Result<Car> =
         runCatching {
             val conn = openConnection("$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/cars", "POST")
             try {
                 val body = JSONObject().apply {
                     put("name", nombre)
                     put("brand", marca)
+                    put("type", tipo.clave)
                     put("created_by", creadoPor)
                 }.toString()
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -191,7 +195,7 @@ object GroupApi {
         }
 
     /** PUT /api/groups/{code}/cars/{id}: edita nombre y marca de un coche del grupo. */
-    fun updateCar(code: String, carId: Long, nombre: String, marca: String): Result<Car> =
+    fun updateCar(code: String, carId: Long, nombre: String, marca: String, tipo: TipoVehiculo = TipoVehiculo.COCHE): Result<Car> =
         runCatching {
             val conn = openConnection(
                 "$GROUP_API_BASE_URL/api/groups/${code.trim().uppercase()}/cars/$carId", "PUT"
@@ -200,6 +204,7 @@ object GroupApi {
                 val body = JSONObject().apply {
                     put("name", nombre)
                     put("brand", marca)
+                    put("type", tipo.clave)
                 }.toString()
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val status = conn.responseCode
@@ -238,6 +243,7 @@ object GroupApi {
         id = o.optLong("id", 0),
         nombre = o.optString("name", ""),
         marca = o.optString("brand", ""),
+        tipo = TipoVehiculo.desdeClave(o.optString("type", "coche")),
         creadoPor = o.optString("created_by", "")
     )
 

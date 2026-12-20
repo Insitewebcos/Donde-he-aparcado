@@ -303,3 +303,202 @@ val IconoRegla: ImageVector = materialIcon(name = "Regla") {
         close()
     }
 }
+
+val IconoMoto: ImageVector = materialIcon(name = "Moto") {
+    materialPath(pathFillType = PathFillType.EvenOdd) {
+        // Dos ruedas con hueco y carrocería.
+        moveTo(5.5f, 17.5f)
+        curveTo(3.6f, 17.5f, 2.0f, 15.9f, 2.0f, 14.0f)
+        curveTo(2.0f, 12.1f, 3.6f, 10.5f, 5.5f, 10.5f)
+        curveTo(7.4f, 10.5f, 9.0f, 12.1f, 9.0f, 14.0f)
+        curveTo(9.0f, 15.9f, 7.4f, 17.5f, 5.5f, 17.5f)
+        close()
+        moveTo(5.5f, 15.5f)
+        curveTo(4.7f, 15.5f, 4.0f, 14.8f, 4.0f, 14.0f)
+        curveTo(4.0f, 13.2f, 4.7f, 12.5f, 5.5f, 12.5f)
+        curveTo(6.3f, 12.5f, 7.0f, 13.2f, 7.0f, 14.0f)
+        curveTo(7.0f, 14.8f, 6.3f, 15.5f, 5.5f, 15.5f)
+        close()
+        moveTo(18.5f, 17.5f)
+        curveTo(16.6f, 17.5f, 15.0f, 15.9f, 15.0f, 14.0f)
+        curveTo(15.0f, 12.1f, 16.6f, 10.5f, 18.5f, 10.5f)
+        curveTo(20.4f, 10.5f, 22.0f, 12.1f, 22.0f, 14.0f)
+        curveTo(22.0f, 15.9f, 20.4f, 17.5f, 18.5f, 17.5f)
+        close()
+        moveTo(18.5f, 15.5f)
+        curveTo(17.7f, 15.5f, 17.0f, 14.8f, 17.0f, 14.0f)
+        curveTo(17.0f, 13.2f, 17.7f, 12.5f, 18.5f, 12.5f)
+        curveTo(19.3f, 12.5f, 20.0f, 13.2f, 20.0f, 14.0f)
+        curveTo(20.0f, 14.8f, 19.3f, 15.5f, 18.5f, 15.5f)
+        close()
+        moveTo(7.0f, 9.0f)
+        lineTo(11.0f, 9.0f)
+        lineTo(13.0f, 12.0f)
+        lineTo(16.5f, 12.0f)
+        lineTo(15.0f, 7.0f)
+        lineTo(17.5f, 5.0f)
+        lineTo(19.0f, 6.0f)
+        lineTo(17.0f, 8.0f)
+        lineTo(18.0f, 12.5f)
+        lineTo(15.5f, 13.5f)
+        lineTo(11.5f, 13.5f)
+        lineTo(9.5f, 11.0f)
+        lineTo(6.0f, 11.0f)
+        close()
+    }
+}
+
+val IconoFurgoneta: ImageVector = materialIcon(name = "Furgoneta") {
+    materialPath(pathFillType = PathFillType.EvenOdd) {
+        moveTo(2.0f, 6.0f)
+        lineTo(14.0f, 6.0f)
+        lineTo(18.0f, 10.0f)
+        lineTo(21.0f, 11.0f)
+        lineTo(21.0f, 17.0f)
+        lineTo(18.5f, 17.0f)
+        lineTo(18.5f, 19.0f)
+        lineTo(15.5f, 19.0f)
+        lineTo(15.5f, 17.0f)
+        lineTo(8.5f, 17.0f)
+        lineTo(8.5f, 19.0f)
+        lineTo(5.5f, 19.0f)
+        lineTo(5.5f, 17.0f)
+        lineTo(2.0f, 17.0f)
+        close()
+        moveTo(14.5f, 8.5f)
+        lineTo(17.2f, 11.0f)
+        lineTo(14.5f, 11.0f)
+        close()
+        moveTo(4.0f, 8.5f)
+        lineTo(12.5f, 8.5f)
+        lineTo(12.5f, 11.0f)
+        lineTo(4.0f, 11.0f)
+        close()
+    }
+}
+
+val IconoAutocaravana: ImageVector = materialIcon(name = "Autocaravana") {
+    materialPath(pathFillType = PathFillType.EvenOdd) {
+        moveTo(3.0f, 4.0f)
+        lineTo(15.0f, 4.0f)
+        lineTo(19.0f, 9.0f)
+        lineTo(21.0f, 10.5f)
+        lineTo(21.0f, 17.0f)
+        lineTo(18.5f, 17.0f)
+        lineTo(18.5f, 19.0f)
+        lineTo(15.5f, 19.0f)
+        lineTo(15.5f, 17.0f)
+        lineTo(8.5f, 17.0f)
+        lineTo(8.5f, 19.0f)
+        lineTo(5.5f, 19.0f)
+        lineTo(5.5f, 17.0f)
+        lineTo(3.0f, 17.0f)
+        close()
+        moveTo(5.0f, 6.5f)
+        lineTo(10.0f, 6.5f)
+        lineTo(10.0f, 10.0f)
+        lineTo(5.0f, 10.0f)
+        close()
+        moveTo(12.0f, 6.5f)
+        lineTo(14.5f, 6.5f)
+        lineTo(17.0f, 10.0f)
+        lineTo(12.0f, 10.0f)
+        close()
+    }
+}
+
+val IconoCamper: ImageVector = materialIcon(name = "Camper") {
+    materialPath(pathFillType = PathFillType.EvenOdd) {
+        // Techo elevable sobre furgoneta.
+        moveTo(5.0f, 3.0f)
+        lineTo(15.0f, 3.0f)
+        lineTo(16.5f, 7.0f)
+        lineTo(3.5f, 7.0f)
+        close()
+        moveTo(2.0f, 8.5f)
+        lineTo(14.0f, 8.5f)
+        lineTo(18.0f, 12.0f)
+        lineTo(21.0f, 13.0f)
+        lineTo(21.0f, 17.0f)
+        lineTo(18.5f, 17.0f)
+        lineTo(18.5f, 19.0f)
+        lineTo(15.5f, 19.0f)
+        lineTo(15.5f, 17.0f)
+        lineTo(8.5f, 17.0f)
+        lineTo(8.5f, 19.0f)
+        lineTo(5.5f, 19.0f)
+        lineTo(5.5f, 17.0f)
+        lineTo(2.0f, 17.0f)
+        close()
+        moveTo(4.0f, 10.5f)
+        lineTo(12.5f, 10.5f)
+        lineTo(12.5f, 13.0f)
+        lineTo(4.0f, 13.0f)
+        close()
+    }
+}
+
+val IconoCamion: ImageVector = materialIcon(name = "Camion") {
+    materialPath(pathFillType = PathFillType.EvenOdd) {
+        moveTo(1.0f, 5.0f)
+        lineTo(13.0f, 5.0f)
+        lineTo(13.0f, 17.0f)
+        lineTo(10.5f, 17.0f)
+        lineTo(10.5f, 19.0f)
+        lineTo(7.5f, 19.0f)
+        lineTo(7.5f, 17.0f)
+        lineTo(4.5f, 17.0f)
+        lineTo(4.5f, 19.0f)
+        lineTo(1.5f, 19.0f)
+        lineTo(1.5f, 17.0f)
+        lineTo(1.0f, 17.0f)
+        close()
+        moveTo(14.5f, 9.0f)
+        lineTo(18.0f, 9.0f)
+        lineTo(21.0f, 13.0f)
+        lineTo(21.0f, 17.0f)
+        lineTo(20.0f, 17.0f)
+        lineTo(20.0f, 19.0f)
+        lineTo(17.0f, 19.0f)
+        lineTo(17.0f, 17.0f)
+        lineTo(14.5f, 17.0f)
+        close()
+        moveTo(15.8f, 11.0f)
+        lineTo(17.5f, 11.0f)
+        lineTo(19.2f, 13.5f)
+        lineTo(15.8f, 13.5f)
+        close()
+    }
+}
+
+/** Icono de cada tipo de vehículo. */
+fun iconoVehiculo(tipo: TipoVehiculo): ImageVector = when (tipo) {
+    TipoVehiculo.COCHE -> IconoCoche
+    TipoVehiculo.MOTO -> IconoMoto
+    TipoVehiculo.FURGONETA -> IconoFurgoneta
+    TipoVehiculo.AUTOCARAVANA -> IconoAutocaravana
+    TipoVehiculo.CAMPER -> IconoCamper
+    TipoVehiculo.CAMION -> IconoCamion
+}
+
+val IconoCampana: ImageVector = materialIcon(name = "Campana") {
+    materialPath(pathFillType = PathFillType.EvenOdd) {
+        moveTo(12.0f, 22.0f)
+        curveTo(13.4f, 22.0f, 14.5f, 20.9f, 14.5f, 19.5f)
+        lineTo(9.5f, 19.5f)
+        curveTo(9.5f, 20.9f, 10.6f, 22.0f, 12.0f, 22.0f)
+        close()
+        moveTo(18.0f, 16.0f)
+        lineTo(18.0f, 11.0f)
+        curveTo(18.0f, 7.1f, 15.9f, 4.1f, 13.0f, 3.3f)
+        lineTo(13.0f, 2.5f)
+        curveTo(13.0f, 1.7f, 12.6f, 1.0f, 12.0f, 1.0f)
+        curveTo(11.4f, 1.0f, 11.0f, 1.7f, 11.0f, 2.5f)
+        lineTo(11.0f, 3.3f)
+        curveTo(8.1f, 4.1f, 6.0f, 7.1f, 6.0f, 11.0f)
+        lineTo(6.0f, 16.0f)
+        lineTo(4.0f, 18.0f)
+        lineTo(20.0f, 18.0f)
+        close()
+    }
+}
