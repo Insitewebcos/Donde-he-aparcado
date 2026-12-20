@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
@@ -142,7 +143,8 @@ class MainActivity : ComponentActivity() {
     private var dialogoGuardar by mutableStateOf(false)
     private var dialogoBorrarActual by mutableStateOf(false)
     private var ubicacionPendiente by mutableStateOf<Location?>(null)
-    private var distanciaActual by mutableStateOf<String?>(null)
+    private var distanciaMetrosActual by mutableStateOf<Float?>(null)
+    private var rumboActual by mutableStateOf<String?>(null)
     // Grupo (null si el móvil no está en ningún grupo).
     private var grupo by mutableStateOf<GroupMembership?>(null)
     private var groupSpots by mutableStateOf<List<GroupSpot>>(emptyList())
@@ -387,7 +389,8 @@ class MainActivity : ComponentActivity() {
     private fun actualizarDistanciaConocida() {
         val actual = spots.firstOrNull() ?: return
         val aqui = ultimaPosicionConocida() ?: return
-        distanciaActual = formatearDistancia(distanciaMetros(aqui, actual))
+        distanciaMetrosActual = distanciaMetros(aqui, actual)
+        rumboActual = rumboCardinal(aqui, actual)
     }
 
     /** Distancia con un fix GPS nuevo (botón «Actualizar distancia»). */
@@ -399,7 +402,8 @@ class MainActivity : ComponentActivity() {
             if (ubicacion == null || actual == null) {
                 mensaje = "No he podido obtener tu posición para calcular la distancia."
             } else {
-                distanciaActual = formatearDistancia(distanciaMetros(ubicacion, actual))
+                distanciaMetrosActual = distanciaMetros(ubicacion, actual)
+                rumboActual = rumboCardinal(ubicacion, actual)
             }
         }
     }
@@ -412,6 +416,70 @@ class MainActivity : ComponentActivity() {
         return resultado[0]
     }
 
+    /** Rumbo cardinal desde tu posición hasta el coche (sin brújula: referencia norte). */
+    private fun rumboCardinal(desde: Location, hasta: Spot): String {
+        val destino = Location("").apply {
+            latitude = hasta.latitud
+            longitude = hasta.longitud
+        }
+        val rumbo = (desde.bearingTo(destino) + 360f) % 360f
+        val puntos = listOf(
+            "norte", "noreste", "este", "sureste",
+            "sur", "suroeste", "oeste", "noroeste"
+        )
+        return puntos[((rumbo + 22.5f) / 45f).toInt() % 8]
+    }
+
+    /** Nota que ve el grupo: incluye la planta sin cambiar el backend. */
+    private fun notaParaGrupo(spot: Spot): String {
+        if (spot.planta.isBlank()) return spot.nota
+        val planta = "Planta ${spot.planta}"
+        return if (spot.nota.isBlank()) planta else "${spot.nota} · $planta"
+    }
+
+    /** Abre el punto en el mapa (sin ruta: solo ver dónde está). */
+    private fun verEnMapa(spot: Spot) {
+        val uri = Uri.parse(
+            "geo:${spot.latitud},${spot.longitud}?q=${spot.latitud},${spot.longitud}" +
+                "(${Uri.encode(tituloSpot(spot))})"
+        )
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        if (intent.resolveActivity(packageManager) != null) {
+            startActivity(intent)
+        } else {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(
+                        "https://www.google.com/maps/search/?api=1&query=" +
+                            "${spot.latitud},${spot.longitud}"
+                    )
+                )
+            )
+        }
+    }
+
+    /** Comparte la ubicación del coche con otras apps (WhatsApp, correo…). */
+    private fun compartirSpot(spot: Spot) {
+        val partes = mutableListOf("Mi coche está aparcado aquí: ${tituloSpot(spot)}")
+        if (spot.planta.isNotBlank()) partes.add("Planta ${spot.planta}")
+        if (spot.nota.isNotBlank()) partes.add("Nota: ${spot.nota}")
+        partes.add(
+            "https://www.google.com/maps/search/?api=1&query=" +
+                "${spot.latitud},${spot.longitud}"
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, partes.joinToString("\n"))
+        }
+        val chooser = Intent.createChooser(intent, "Compartir ubicación del coche")
+        if (chooser.resolveActivity(packageManager) != null) {
+            startActivity(chooser)
+        } else {
+            mensaje = "No hay ninguna app para compartir la ubicación."
+        }
+    }
+
     // ------------------------------------------------------------------
     // Acciones sobre los aparcamientos
     // ------------------------------------------------------------------
@@ -420,7 +488,7 @@ class MainActivity : ComponentActivity() {
      * Guarda el aparcamiento pendiente con su coche, su nota, su dirección
      * (si se puede) y su foto opcional. Sin foto funciona exactamente como antes.
      */
-    private fun confirmarGuardado(nota: String, foto: Bitmap?, coche: Car, onHecho: () -> Unit) {
+    private fun confirmarGuardado(nota: String, planta: String, foto: Bitmap?, coche: Car, onHecho: () -> Unit) {
         val ubicacion = ubicacionPendiente ?: return
         // La geocodificación puede tardar: se hace en segundo plano.
         Thread {
@@ -438,12 +506,14 @@ class MainActivity : ComponentActivity() {
                 foto = fotoArchivo,
                 cocheId = coche.id,
                 cocheNombre = coche.nombre,
-                cocheMarca = coche.marca
+                cocheMarca = coche.marca,
+                planta = planta
             )
             val nuevaLista = SpotStore.add(this, spot)
             runOnUiThread {
                 spots = nuevaLista
-                distanciaActual = null
+                distanciaMetrosActual = null
+                rumboActual = null
                 mensaje = "Aparcamiento guardado. Mañana te llevo hasta él desde aquí."
                 onHecho()
             }
@@ -457,7 +527,7 @@ class MainActivity : ComponentActivity() {
                         latitud = spot.latitud,
                         longitud = spot.longitud,
                         fechaHora = spot.fechaHora,
-                        nota = spot.nota,
+                        nota = notaParaGrupo(spot),
                         direccion = spot.direccion,
                         cocheNombre = spot.cocheNombre,
                         cocheMarca = spot.cocheMarca
@@ -509,8 +579,9 @@ class MainActivity : ComponentActivity() {
         val actual = spots.firstOrNull() ?: return
         PhotoStore.delete(this, actual.id)
         spots = SpotStore.delete(this, actual.id)
-        distanciaActual = null
-        mensaje = "Aparcamiento borrado."
+        distanciaMetrosActual = null
+        rumboActual = null
+        mensaje = "Ya tienes el coche. Aparcamiento borrado."
     }
 
     private fun borrarDelHistorial(id: Long) {
@@ -551,7 +622,7 @@ class MainActivity : ComponentActivity() {
                                 latitud = local.latitud,
                                 longitud = local.longitud,
                                 fechaHora = local.fechaHora,
-                                nota = local.nota,
+                                nota = notaParaGrupo(local),
                                 direccion = local.direccion,
                                 cocheNombre = local.cocheNombre,
                                 cocheMarca = local.cocheMarca
@@ -1116,6 +1187,7 @@ class MainActivity : ComponentActivity() {
             pantalla = Pantalla.INICIO
         }
         var nota by remember { mutableStateOf("") }
+        var planta by remember { mutableStateOf("") }
         val actual = spots.firstOrNull()
         val anteriores = spots.drop(1)
 
@@ -1267,6 +1339,14 @@ class MainActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
+                            if (actual.planta.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Planta ${actual.planta} del parking",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             if (actual.nota.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -1274,14 +1354,49 @@ class MainActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    distanciaActual ?: "Distancia sin calcular",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.height(12.dp))
+                            // Distancia destacada, como referencia rápida al volver.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(DegradadoPrincipal)
+                                    .padding(16.dp)
+                            ) {
+                                Column {
+                                    val metros = distanciaMetrosActual
+                                    if (metros == null) {
+                                        Text(
+                                            "Distancia sin calcular",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Pulsa «Actualizar» para ver a cuánto está tu coche.",
+                                            color = Color.White.copy(alpha = 0.9f),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    } else {
+                                        Text(
+                                            formatearDistanciaCorta(metros),
+                                            color = Color.White,
+                                            fontSize = 40.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "≈ ${minutosAndando(metros)} min andando" +
+                                                (rumboActual?.let { " · hacia el $it" } ?: ""),
+                                            color = Color.White.copy(alpha = 0.95f),
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
                                 TextButton(onClick = { actualizarDistanciaFresca() }) {
                                     Icon(
                                         Icons.Filled.Refresh,
@@ -1292,24 +1407,41 @@ class MainActivity : ComponentActivity() {
                                     Text("Actualizar distancia")
                                 }
                             }
+                            Button(
+                                onClick = { comoLlegar(actual) },
+                                modifier = Modifier.fillMaxWidth().height(56.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Cómo llegar", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { comoLlegar(actual) },
-                                    modifier = Modifier.weight(1f).height(56.dp)
+                                OutlinedButton(
+                                    onClick = { verEnMapa(actual) },
+                                    modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Cómo llegar")
+                                    Icon(Icons.Filled.Place, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Mapa")
                                 }
                                 OutlinedButton(
-                                    onClick = { dialogoBorrarActual = true },
-                                    modifier = Modifier.height(56.dp)
+                                    onClick = { compartirSpot(actual) },
+                                    modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = null)
+                                    Icon(Icons.Filled.Share, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Borrar")
+                                    Text("Compartir")
                                 }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { dialogoBorrarActual = true },
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Ya tengo el coche")
                             }
                         }
                     }
@@ -1355,6 +1487,13 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             "Coche: $cocheHistorial",
                                             style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    if (spot.planta.isNotBlank()) {
+                                        Text(
+                                            "Planta ${spot.planta} del parking",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                     if (spot.nota.isNotBlank()) {
@@ -1431,7 +1570,7 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(if (coches.size == 1) coches[0].id else 0L)
             }
             AlertDialog(
-                onDismissRequest = { dialogoGuardar = false; nota = ""; fotoPendiente = null },
+                onDismissRequest = { dialogoGuardar = false; nota = ""; planta = ""; fotoPendiente = null },
                 title = { Text("Aparcamiento guardado") },
                 text = {
                     Column {
@@ -1468,11 +1607,41 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = nota,
                             onValueChange = { nota = it },
-                            label = { Text("Nota (planta, columna, referencia…)") },
+                            label = { Text("Nota (columna, referencia…)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Planta del parking (si es subterráneo)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        // Selector de planta: «—» = sin planta indicada.
+                        for (fila in listOf(
+                            listOf("", "-3", "-2", "-1"),
+                            listOf("0", "1", "2")
+                        )) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (opcion in fila) {
+                                    if (planta == opcion) {
+                                        Button(
+                                            onClick = { planta = opcion },
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) { Text(if (opcion.isEmpty()) "—" else opcion) }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { planta = opcion },
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) { Text(if (opcion.isEmpty()) "—" else opcion) }
+                                    }
+                                }
+                                // Hueco para que la segunda fila no estire los botones.
+                                if (fila.size < 4) Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
                         Text(
                             "Foto (opcional)",
                             style = MaterialTheme.typography.bodyMedium,
@@ -1511,6 +1680,7 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = {
                             dialogoGuardar = false
                             nota = ""
+                            planta = ""
                             fotoPendiente = null
                             pantalla = Pantalla.COCHES
                         }) { Text("Dar de alta un coche") }
@@ -1522,17 +1692,19 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 dialogoGuardar = false
                                 val notaGuardada = nota
+                                val plantaGuardada = planta
                                 val fotoGuardada = fotoPendiente
                                 nota = ""
+                                planta = ""
                                 fotoPendiente = null
                                 // La dirección se resuelve en segundo plano dentro de confirmarGuardado.
-                                confirmarGuardado(notaGuardada, fotoGuardada, coche) {}
+                                confirmarGuardado(notaGuardada, plantaGuardada, fotoGuardada, coche) {}
                             }
                         }) { Text("Guardar") }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoGuardar = false; nota = ""; fotoPendiente = null }) {
+                    TextButton(onClick = { dialogoGuardar = false; nota = ""; planta = ""; fotoPendiente = null }) {
                         Text("Cancelar")
                     }
                 }
@@ -1652,7 +1824,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = {
                         cocheABorrar = null
                         borrarCoche(coche)
-                    }) { Text("Borrar") }
+                    }) { Text("Sí, ya lo tengo") }
                 },
                 dismissButton = {
                     TextButton(onClick = { cocheABorrar = null }) {
@@ -1666,8 +1838,8 @@ class MainActivity : ComponentActivity() {
         if (dialogoBorrarActual) {
             AlertDialog(
                 onDismissRequest = { dialogoBorrarActual = false },
-                title = { Text("Borrar aparcamiento") },
-                text = { Text("¿Seguro que quieres borrar el aparcamiento actual?") },
+                title = { Text("Ya tengo el coche") },
+                text = { Text("Se borrará el aparcamiento actual. El historial anterior se conserva.") },
                 confirmButton = {
                     TextButton(onClick = {
                         dialogoBorrarActual = false
@@ -2302,6 +2474,20 @@ private fun formatearFecha(millis: Long): String {
     val formato = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "ES"))
     return formato.format(Date(millis))
 }
+
+/** Distancia corta para destacar: «210 m» o «1,2 km». */
+private fun formatearDistanciaCorta(metros: Float): String {
+    return if (metros < 1000) {
+        "${metros.toInt()} m"
+    } else {
+        val km = String.format(Locale("es", "ES"), "%.1f", metros / 1000)
+        "$km km"
+    }
+}
+
+/** Minutos andando estimados a paso normal (80 m/min, mínimo 1). */
+private fun minutosAndando(metros: Float): Int =
+    maxOf(1, kotlin.math.round(metros / 80f).toInt())
 
 /** Distancia en formato legible: «a 350 m de ti» o «a 1,2 km de ti». */
 private fun formatearDistancia(metros: Float): String {

@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "es.insiteweb.dondeaparque"
-    compileSdk = 36
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "es.insiteweb.dondeaparque"
         minSdk = 24
-        targetSdk = 36
-        versionCode = 12
-        versionName = "2.0.1"
+        targetSdk = 34
+        versionCode = 13
+        versionName = "2.1.0"
     }
 
     buildTypes {

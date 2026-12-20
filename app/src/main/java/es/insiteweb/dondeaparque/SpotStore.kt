@@ -23,6 +23,7 @@ import org.json.JSONObject
  *             del registro ("" si no tiene coche)
  * @param cocheMarca marca del coche elegido, como texto ("" si no tiene
  *             marca o no tiene coche)
+ * @param planta planta del parking ("-3".."2"; "" si no se indicó)
  */
 data class Spot(
     val id: Long,
@@ -34,7 +35,8 @@ data class Spot(
     val foto: String = "",
     val cocheId: Long = 0,
     val cocheNombre: String = "",
-    val cocheMarca: String = ""
+    val cocheMarca: String = "",
+    val planta: String = ""
 )
 
 /** Guardado local de los aparcamientos en SharedPreferences como array JSON. */
@@ -66,7 +68,8 @@ object SpotStore {
                             foto = o.optString("photo", ""),
                             cocheId = o.optLong("car_id", 0),
                             cocheNombre = o.optString("car_name", ""),
-                            cocheMarca = o.optString("car_brand", "")
+                            cocheMarca = o.optString("car_brand", ""),
+                            planta = o.optString("floor", "")
                         )
                     )
                 }
@@ -94,6 +97,7 @@ object SpotStore {
                     put("car_id", s.cocheId)
                     put("car_name", s.cocheNombre)
                     put("car_brand", s.cocheMarca)
+                    put("floor", s.planta)
                 }
             )
         }
