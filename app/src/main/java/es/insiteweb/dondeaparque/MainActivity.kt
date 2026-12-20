@@ -176,6 +176,8 @@ class MainActivity : ComponentActivity() {
 
     // Estado de la pantalla (lo lee y lo actualiza la UI de Compose).
     private var spots by mutableStateOf<List<Spot>>(emptyList())
+    // Vehículo elegido en Inicio (id de su aparcamiento activo; 0 = el más reciente).
+    private var seleccionadoId by mutableStateOf(0L)
     private var buscando by mutableStateOf(false)
     private var mensaje by mutableStateOf<String?>(null)
     private var dialogoGuardar by mutableStateOf(false)
@@ -382,13 +384,28 @@ class MainActivity : ComponentActivity() {
     // distancia, rumbo de la brújula y el aviso de llegada al acercarte.
     private val listenerEnVivo = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            val actual = spots.firstOrNull() ?: return
+            val actual = spotSeleccionado() ?: return
             distanciaMetrosActual = distanciaMetros(location, actual)
             rumboActual = rumboCardinal(location, actual)
             rumboGradosActual = rumboGrados(location, actual)
             comprobarLlegada(distanciaMetrosActual)
         }
     }
+
+    /** Último aparcamiento activo de cada vehículo (sin borrar), más reciente primero. */
+    private fun aparcamientosActivos(): List<Spot> {
+        val vistos = mutableSetOf<String>()
+        return spots.filter { spot ->
+            val clave = spot.cocheNombre.trim().lowercase()
+                .ifBlank { "sin-vehiculo-${spot.id}" }
+            vistos.add(clave)
+        }
+    }
+
+    /** Aparcamiento activo elegido en Inicio (o el más reciente si no hay elección válida). */
+    private fun spotSeleccionado(): Spot? =
+        aparcamientosActivos().firstOrNull { it.id == seleccionadoId }
+            ?: aparcamientosActivos().firstOrNull()
 
     private fun iniciarUbicacionEnVivo() {
         if (!tienePermiso()) return
@@ -562,7 +579,7 @@ class MainActivity : ComponentActivity() {
 
     /** Distancia con la última posición conocida, sin encender el GPS. */
     private fun actualizarDistanciaConocida() {
-        val actual = spots.firstOrNull() ?: return
+        val actual = spotSeleccionado() ?: return
         val aqui = ultimaPosicionConocida() ?: return
         distanciaMetrosActual = distanciaMetros(aqui, actual)
         rumboActual = rumboCardinal(aqui, actual)
@@ -575,7 +592,7 @@ class MainActivity : ComponentActivity() {
         if (!tienePermiso()) return
         mensaje = null
         obtenerUbicacionUnaVez { ubicacion ->
-            val actual = spots.firstOrNull()
+            val actual = spotSeleccionado()
             if (ubicacion == null || actual == null) {
                 mensaje = "No he podido obtener tu posición para calcular la distancia."
             } else {
@@ -783,7 +800,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun borrarActual() {
-        val actual = spots.firstOrNull() ?: return
+        val actual = spotSeleccionado() ?: return
         PhotoStore.delete(this, actual.id)
         Recordatorio.cancelar(this)
         spots = SpotStore.delete(this, actual.id)
@@ -1410,7 +1427,8 @@ class MainActivity : ComponentActivity() {
                 ahora = System.currentTimeMillis()
             }
         }
-        val actual = spots.firstOrNull()
+        val actual = spotSeleccionado()
+        val activos = aparcamientosActivos()
 
         Scaffold(
             topBar = {
@@ -1600,6 +1618,84 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } else {
+                        // Lista compacta: último aparcamiento activo de cada vehículo.
+                        Text(
+                            "Vehículos aparcados",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        for (activo in activos) {
+                            val elegido = activo.id == actual.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (elegido) VerdeClaro
+                                        else MaterialTheme.colorScheme.surface
+                                    )
+                                    .border(
+                                        width = if (elegido) 2.dp else 1.dp,
+                                        color = if (elegido) Verde
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable {
+                                        seleccionadoId = activo.id
+                                        distanciaMetrosActual = null
+                                        rumboActual = null
+                                        rumboGradosActual = null
+                                        haLlegado = false
+                                        llegadaVibrada = false
+                                        actualizarDistanciaConocida()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    IconoCoche,
+                                    contentDescription = null,
+                                    tint = if (elegido) Verde else Petroleo,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        textoCoche(activo.cocheNombre, activo.cocheMarca)
+                                            .ifBlank { "Vehículo" },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (elegido) Color(0xFF0C4A2E)
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        tituloSpot(activo),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (activo.foto.isNotBlank()) {
+                                    Icon(
+                                        IconoCamara,
+                                        contentDescription = "Tiene foto",
+                                        tint = Petroleo,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    tiempoTranscurrido(activo.fechaHora, ahora),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, softWrap = false
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         HeroeDistancia(
                             metros = distanciaMetrosActual,
                             rumbo = rumboActual,
@@ -1660,24 +1756,26 @@ class MainActivity : ComponentActivity() {
                             )
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Box {
-                                    if (actual.foto.isNotBlank()) {
+                                // Foto solo si la hay: sin foto no se ocupa pantalla.
+                                if (actual.foto.isNotBlank()) {
+                                    Box {
                                         FotoLocal(
                                             spot = actual,
                                             onAmpliar = { fotoAmpliada = it }
                                         )
-                                    } else {
-                                        MarcadorFoto()
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(10.dp)
+                                        ) {
+                                            InsigniaPlantaPlaza(actual.planta, actual.plaza)
+                                        }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(10.dp)
-                                    ) {
-                                        InsigniaPlantaPlaza(actual.planta, actual.plaza)
-                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                } else if (actual.planta.isNotBlank() || actual.plaza.isNotBlank()) {
+                                    InsigniaPlantaPlaza(actual.planta, actual.plaza)
+                                    Spacer(Modifier.height(10.dp))
                                 }
-                                Spacer(Modifier.height(14.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         Icons.Filled.Place,
@@ -1730,7 +1828,7 @@ class MainActivity : ComponentActivity() {
                                 Spacer(Modifier.height(16.dp))
                                 Button(
                                     onClick = { comoLlegar(actual) },
-                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                    modifier = Modifier.fillMaxWidth().height(50.dp),
                                     shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Petroleo,
@@ -1777,7 +1875,7 @@ class MainActivity : ComponentActivity() {
                                 Spacer(Modifier.height(8.dp))
                                 Button(
                                     onClick = { dialogoBorrarActual = true },
-                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
                                     shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Verde,
