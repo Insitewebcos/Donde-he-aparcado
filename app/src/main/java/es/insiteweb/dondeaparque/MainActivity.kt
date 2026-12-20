@@ -1695,53 +1695,11 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.Top
                 ) {
                     if (activos.isEmpty()) {
-                        // Héroe vacío: mismo degradado, sin distancia todavía.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(
-                                    Brush.linearGradient(listOf(Turquesa, Petroleo, PetroleoOscuro))
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 40.dp, y = (-40).dp)
-                                    .size(150.dp)
-                                    .clip(CircleShape)
-                                    .background(Ambar.copy(alpha = 0.28f))
-                            )
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Ambar),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        "P", color = Color(0xFF4A2E00),
-                                        fontSize = 22.sp, fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Spacer(Modifier.height(14.dp))
-                                Text(
-                                    "Aún no has guardado ningún aparcamiento",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Cuando aparques, pulsa «Guardar dónde aparco» y la app " +
-                                        "recordará el sitio exacto para que puedas volver " +
-                                        "mañana sin dar vueltas.",
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                            }
-                        }
+                        Text(
+                            "Ningún aparcamiento guardado",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     } else {
                         // Lista compacta: último aparcamiento activo de cada vehículo.
                         Text(
@@ -1866,6 +1824,13 @@ class MainActivity : ComponentActivity() {
                                         Icon(
                                             Icons.Filled.Refresh,
                                             contentDescription = "Actualizar distancia"
+                                        )
+                                    }
+                                    IconButton(onClick = { dialogoBorrarActual = true }) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "Eliminar aparcamiento",
+                                            tint = CoralOscuro
                                         )
                                     }
                                 }
@@ -2044,25 +2009,11 @@ class MainActivity : ComponentActivity() {
                                         Text("Compartir", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Button(
-                                    onClick = { dialogoBorrarActual = true },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    shape = RoundedCornerShape(50),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Verde,
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Ya tengo el coche", fontWeight = FontWeight.Bold)
-                                }
                             }
                         }
                     }
 
-                    if (grupo != null) {
+                    if (grupo != null && groupSpots.isNotEmpty()) {
                         Spacer(Modifier.height(24.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2653,8 +2604,8 @@ class MainActivity : ComponentActivity() {
         if (dialogoBorrarActual) {
             AlertDialog(
                 onDismissRequest = { dialogoBorrarActual = false },
-                icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
-                title = { Text("Ya tengo el coche") },
+                icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                title = { Text("Eliminar aparcamiento") },
                 text = { Text("Se borrará el aparcamiento actual. El historial anterior se conserva.") },
                 confirmButton = {
                     TextButton(onClick = {
@@ -2818,15 +2769,6 @@ class MainActivity : ComponentActivity() {
     /** Lista de aparcamientos compartidos por el grupo (Inicio y pantalla Grupo). */
     @Composable
     private fun ListaAparcamientosGrupo() {
-        if (groupSpots.isEmpty() && !cargandoGrupo) {
-            EstadoVacio(
-                icono = IconoGrupo,
-                titulo = "Nada por aquí todavía",
-                texto = "Aún nadie del grupo ha compartido dónde aparcó. " +
-                    "Cuando alguien guarde su aparcamiento, aparecerá aquí."
-            )
-            return
-        }
         for (groupSpot in groupSpots) {
             Card(
                 modifier = Modifier
@@ -3076,7 +3018,8 @@ class MainActivity : ComponentActivity() {
                             IconButton(onClick = { cocheABorrar = coche }) {
                                 Icon(
                                     Icons.Filled.Delete,
-                                    contentDescription = "Borrar vehículo"
+                                    contentDescription = "Borrar vehículo",
+                                    tint = CoralOscuro
                                 )
                             }
                         }
@@ -3294,11 +3237,13 @@ class MainActivity : ComponentActivity() {
                         "menú → «Grupo» → «Unirse a un grupo» y escribir este código.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                // Lista completa también en esta pantalla, para gestionar el grupo.
-                Spacer(Modifier.height(24.dp))
-                TituloSeccion(IconoGrupo, "Aparcamientos del grupo")
-                Spacer(Modifier.height(10.dp))
-                ListaAparcamientosGrupo()
+                // Lista completa también en esta pantalla, solo si hay aparcamientos.
+                if (groupSpots.isNotEmpty()) {
+                    Spacer(Modifier.height(24.dp))
+                    TituloSeccion(IconoGrupo, "Aparcamientos del grupo")
+                    Spacer(Modifier.height(10.dp))
+                    ListaAparcamientosGrupo()
+                }
             }
         }
     }
