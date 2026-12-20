@@ -109,6 +109,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import es.insiteweb.dondeaparque.ui.theme.DegradadoPrincipal
 import es.insiteweb.dondeaparque.ui.theme.DegradadoTarjeta
+import es.insiteweb.dondeaparque.ui.theme.Ambar
+import es.insiteweb.dondeaparque.ui.theme.Coral
 import es.insiteweb.dondeaparque.ui.theme.Verde
 import es.insiteweb.dondeaparque.ui.theme.DondeAparqueTheme
 import kotlinx.coroutines.Dispatchers
@@ -1931,7 +1933,7 @@ class MainActivity : ComponentActivity() {
             }
             AlertDialog(
                 onDismissRequest = { dialogoGuardar = false; nota = ""; planta = ""; plaza = ""; minutosLimite = 0; fotoPendiente = null },
-                icon = { Icon(IconoParking, contentDescription = null) },
+                icon = { Icon(IconoParking, contentDescription = null, tint = Coral) },
                 title = { Text("Aparcamiento guardado") },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -1996,13 +1998,29 @@ class MainActivity : ComponentActivity() {
                                     if (planta == opcion) {
                                         Button(
                                             onClick = { planta = opcion },
-                                            modifier = Modifier.weight(1f).height(48.dp)
-                                        ) { Text(if (opcion.isEmpty()) "—" else opcion) }
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Coral,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                if (opcion.isEmpty()) "—" else opcion,
+                                                maxLines = 1, softWrap = false
+                                            )
+                                        }
                                     } else {
                                         OutlinedButton(
                                             onClick = { planta = opcion },
-                                            modifier = Modifier.weight(1f).height(48.dp)
-                                        ) { Text(if (opcion.isEmpty()) "—" else opcion) }
+                                            modifier = Modifier.weight(1f).height(48.dp),
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                if (opcion.isEmpty()) "—" else opcion,
+                                                maxLines = 1, softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                                 // Huecos para que las filas cortas no estiren los botones.
@@ -2037,14 +2055,20 @@ class MainActivity : ComponentActivity() {
                                         Button(
                                             onClick = { minutosLimite = minutos },
                                             modifier = Modifier.weight(1f).height(48.dp),
-                                            shape = RoundedCornerShape(50)
-                                        ) { Text(etiqueta) }
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Ambar,
+                                                contentColor = Color(0xFF4A2E00)
+                                            ),
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 4.dp)
+                                        ) { Text(etiqueta, maxLines = 1, softWrap = false) }
                                     } else {
                                         OutlinedButton(
                                             onClick = { minutosLimite = minutos },
                                             modifier = Modifier.weight(1f).height(48.dp),
-                                            shape = RoundedCornerShape(50)
-                                        ) { Text(etiqueta) }
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 4.dp)
+                                        ) { Text(etiqueta, maxLines = 1, softWrap = false) }
                                     }
                                 }
                                 repeat(3 - fila.size) { Spacer(Modifier.weight(1f)) }

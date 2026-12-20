@@ -16,7 +16,10 @@ val Ambar = Color(0xFFF2A93B)           // acento cálido: avisos y destacados
 val AmbarOscuro = Color(0xFF9A5B00)     // ámbar legible sobre claro
 val Verde = Color(0xFF1E8E5A)           // confirmaciones
 val VerdeClaro = Color(0xFFD8F2E3)
-val FondoClaro = Color(0xFFF0F7F7)
+val Coral = Color(0xFFE4572E)          // acción principal y selecciones
+val CoralOscuro = Color(0xFFB23A17)    // coral legible sobre claro
+val ContenedorCoral = Color(0xFFFDE3D8)
+val FondoClaro = Color(0xFFFFF7EC)   // crema cálido, no todo azul
 val ContenedorClaro = Color(0xFFCDECEF)
 val ContenedorSecundario = Color(0xFFD6F0EA)
 val ContenedorAmbar = Color(0xFFFCE8C8)
@@ -25,7 +28,7 @@ val TextoSuave = Color(0xFF45646E)
 
 /** Degradado principal (turquesa -> petróleo -> azul profundo) del icono. */
 val DegradadoPrincipal = Brush.horizontalGradient(
-    listOf(Turquesa, Petroleo, AzulProfundo)
+    listOf(Ambar, Coral)
 )
 
 /** Degradado vertical para la tarjeta de distancia/brújula. */
