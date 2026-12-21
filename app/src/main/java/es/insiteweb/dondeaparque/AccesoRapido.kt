@@ -66,6 +66,7 @@ class MosaicoGuardar : TileService() {
             )
             startActivityAndCollapse(pendiente)
         } else {
+            // API < 34: solo existe la variante con Intent.
             @Suppress("DEPRECATION")
             startActivityAndCollapse(intent)
         }

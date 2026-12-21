@@ -1,6 +1,7 @@
 package es.insiteweb.dondeaparque
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -420,6 +421,7 @@ class MainActivity : ComponentActivity() {
             ?: activos.singleOrNull()
     }
 
+    @SuppressLint("MissingPermission") // permiso comprobado con tienePermiso()/SecurityException capturada
     private fun iniciarUbicacionEnVivo() {
         if (!tienePermiso()) return
         val proveedores = proveedoresUbicacion()
@@ -515,6 +517,7 @@ class MainActivity : ComponentActivity() {
      * no hay ninguno, usa la última posición conocida; si tampoco la hay,
      * devuelve null.
      */
+    @SuppressLint("MissingPermission") // SecurityException capturada en el cuerpo
     private fun obtenerUbicacionUnaVez(onResult: (Location?) -> Unit) {
         buscando = true
         var terminado = false
@@ -581,6 +584,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Última posición conocida por el sistema (GPS primero, luego red). */
+    @SuppressLint("MissingPermission") // permiso comprobado con tienePermiso()/SecurityException capturada
     private fun ultimaPosicionConocida(): Location? {
         return try {
             locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
