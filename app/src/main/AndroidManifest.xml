@@ -13,9 +13,16 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Para reprogramar el aviso de zona azul/verde tras reiniciar el móvil. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Guardado automático opcional (Ajustes): Bluetooth del coche y pegatina NFC.
+         Solo se piden al activar cada opción. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
     <!-- Android 11+: sin esto, resolveActivity no ve Maps ni apps de compartir. -->
     <queries>
@@ -45,7 +52,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Pegatina NFC configurada: al acercar el móvil se abre la app y guarda. -->
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.es.insiteweb.dondeaparque" />
+            </intent-filter>
         </activity>
+
+        <!-- Desconexión del Bluetooth del coche: guardado automático si está activo. -->
+        <receiver
+            android:name=".BluetoothReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Widget de inicio y mosaico de ajustes rápidos: guardar con un toque. -->
         <receiver

@@ -42,7 +42,8 @@ data class Spot(
     val cocheTipo: String = "coche",
     val planta: String = "",
     val plaza: String = "",
-    val limite: Long = 0L
+    val limite: Long = 0L,
+    val origen: String = "manual"
 )
 
 /** Guardado local de los aparcamientos en SharedPreferences como array JSON. */
@@ -78,7 +79,8 @@ object SpotStore {
                             cocheTipo = o.optString("car_type", "coche"),
                             planta = o.optString("floor", ""),
                             plaza = o.optString("spot_number", ""),
-                            limite = o.optLong("deadline", 0L)
+                            limite = o.optLong("deadline", 0L),
+                            origen = o.optString("origin", "manual")
                         )
                     )
                 }
@@ -114,6 +116,7 @@ object SpotStore {
                     put("floor", s.planta)
                     put("spot_number", s.plaza)
                     put("deadline", s.limite)
+                    put("origin", s.origen)
                 }
             )
         }
