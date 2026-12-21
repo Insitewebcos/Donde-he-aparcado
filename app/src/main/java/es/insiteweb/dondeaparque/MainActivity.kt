@@ -246,6 +246,7 @@ class MainActivity : ComponentActivity() {
     private var nfcActivo by mutableStateOf(false)
     private var nfcConfigurada by mutableStateOf(false)
     private var esperandoPegatina by mutableStateOf(false)
+    private var dialogoAvisoBluetooth by mutableStateOf(false)
     private var menuAbierto by mutableStateOf(false)
 
     /** Pide el permiso de ubicación cuando hace falta. */
@@ -3583,9 +3584,14 @@ class MainActivity : ComponentActivity() {
                         Switch(
                             checked = btActivo,
                             onCheckedChange = { valor ->
-                                btActivo = valor
-                                AutoGuardadoStore.setBtActivo(this@MainActivity, valor)
-                                if (valor) pedirPermisosAuto()
+                                if (valor) {
+                                    // Aviso destacado previo (exigido por Play):
+                                    // se explica antes de pedir el permiso.
+                                    dialogoAvisoBluetooth = true
+                                } else {
+                                    btActivo = false
+                                    AutoGuardadoStore.setBtActivo(this@MainActivity, false)
+                                }
                             }
                         )
                     }
@@ -3660,7 +3666,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.4.0",
+                            "¿Dónde he aparcado? 2.4.1",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -3677,6 +3683,37 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+        if (dialogoAvisoBluetooth) {
+            AlertDialog(
+                onDismissRequest = { dialogoAvisoBluetooth = false },
+                title = { Text("Guardado automático por Bluetooth") },
+                text = {
+                    Text(
+                        "Si activas esta opción, la app accederá a tu " +
+                            "ubicación en segundo plano solo cuando se " +
+                            "desconecte el Bluetooth de tu coche, para " +
+                            "guardar dónde has aparcado aunque la app esté " +
+                            "cerrada. La posición se guarda en tu móvil y " +
+                            "solo se comparte con tu grupo si estás en uno. " +
+                            "No se usa para publicidad ni seguimiento, y " +
+                            "puedes desactivarlo cuando quieras en Ajustes."
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        dialogoAvisoBluetooth = false
+                        btActivo = true
+                        AutoGuardadoStore.setBtActivo(this@MainActivity, true)
+                        pedirPermisosAuto()
+                    }) { Text("Activar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { dialogoAvisoBluetooth = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
         }
     }
 
