@@ -1,6 +1,14 @@
 package es.insiteweb.dondeaparque
 
 import android.Manifest
+import android.app.PendingIntent
+import android.bluetooth.BluetoothManager
+import android.content.IntentFilter
+import android.nfc.NdefMessage
+import android.nfc.NdefRecord
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.tech.Ndef
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -78,18 +86,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -231,6 +240,13 @@ class MainActivity : ComponentActivity() {
     private var preguntaCompartir by mutableStateOf<PreguntaCompartirCoches?>(null)
     // Pantalla visible (Inicio o una de las del menú) y menú hamburguesa.
     private var pantalla by mutableStateOf(Pantalla.INICIO)
+    // Guardado automático (Bluetooth/NFC), cargado en onCreate.
+    private var btActivo by mutableStateOf(false)
+    private var btNombre by mutableStateOf("")
+    private var nfcActivo by mutableStateOf(false)
+    private var nfcConfigurada by mutableStateOf(false)
+    private var esperandoPegatina by mutableStateOf(false)
+    private var dialogoAvisoBluetooth by mutableStateOf(false)
     private var menuAbierto by mutableStateOf(false)
 
     /** Pide el permiso de ubicación cuando hace falta. */
@@ -245,6 +261,58 @@ class MainActivity : ComponentActivity() {
             mensaje = "Sin permiso de ubicación no puedo guardar dónde aparcas. " +
                 "Actívalo en Ajustes → Permisos si cambias de idea."
         }
+    }
+
+    /** Permisos del guardado automático, pedidos solo al activarlo. */
+    private val permisoAutoLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+
+    private fun pedirPermisosAuto() {
+        val permisos = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            permisos.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            permisos.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+        permisoAutoLauncher.launch(permisos.toTypedArray())
+    }
+
+    /** Elige el Bluetooth del coche entre los emparejados (el primero si hay varios se cambia repitiendo). */
+    @SuppressLint("MissingPermission")
+    private fun elegirBluetooth() {
+        pedirPermisosAuto()
+        val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adaptador = manager?.adapter
+        if (adaptador == null) {
+            mensaje = "Este móvil no tiene Bluetooth."
+            return
+        }
+        val emparejados = try {
+            adaptador.bondedDevices?.toList().orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (emparejados.isEmpty()) {
+            mensaje = "No hay dispositivos Bluetooth emparejados. Empareja primero el coche."
+            return
+        }
+        // Si ya hay uno elegido, pasa al siguiente de la lista.
+        val actual = AutoGuardadoStore.btDireccion(this)
+        val indice = emparejados.indexOfFirst { it.address == actual }
+        val elegido = emparejados[(indice + 1) % emparejados.size]
+        val nombre = try {
+            elegido.name ?: elegido.address
+        } catch (_: Exception) {
+            elegido.address
+        }
+        AutoGuardadoStore.setBtDispositivo(this, elegido.address, nombre)
+        btNombre = nombre
+        mensaje = "Bluetooth del coche: $nombre. Pulsa de nuevo para cambiar."
     }
 
     /** Permiso de cámara (solo para «Hacer foto»; la galería no lo necesita). */
@@ -337,6 +405,10 @@ class MainActivity : ComponentActivity() {
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         temaApp = AjustesStore.tema(this)
         unidades = AjustesStore.unidades(this)
+        btActivo = AutoGuardadoStore.btActivo(this)
+        btNombre = AutoGuardadoStore.btNombre(this)
+        nfcActivo = AutoGuardadoStore.nfcActivo(this)
+        nfcConfigurada = AutoGuardadoStore.nfcEtiqueta(this).isNotBlank()
         spots = SpotStore.load(this)
         grupo = GroupStore.load(this)
         // En un grupo, la lista es la del grupo (caché local hasta que
@@ -359,12 +431,102 @@ class MainActivity : ComponentActivity() {
         }
         // Widget/mosaico: guardar con un toque nada más abrir.
         consumirGuardadoDesdeWidget(intent)
+        consumirPegatinaNfc(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumirGuardadoDesdeWidget(intent)
+        if (esperandoPegatina) {
+            registrarPegatina(intent)
+        } else {
+            consumirGuardadoDesdeWidget(intent)
+            consumirPegatinaNfc(intent)
+        }
+    }
+
+    /** Pegatina NFC acercada: guarda si está activa y la prioridad lo permite. */
+    private fun consumirPegatinaNfc(intent: Intent?) {
+        if (intent?.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return
+        if (!AutoGuardadoStore.nfcActivo(this)) return
+        pantalla = Pantalla.INICIO
+        AutoGuardadoStore.guardarAutomatico(this, OrigenGuardado.NFC) { guardado ->
+            runOnUiThread {
+                spots = SpotStore.load(this)
+                mensaje = if (guardado) {
+                    "Posición guardada con la pegatina NFC."
+                } else {
+                    "No se ha guardado: ya hay un aparcamiento de mayor prioridad."
+                }
+            }
+        }
+    }
+
+    /** Registra la pegatina acercada en Ajustes y la escribe para que abra la app. */
+    private fun registrarPegatina(intent: Intent) {
+        val tag: Tag? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG)
+        }
+        esperandoPegatina = false
+        if (tag == null) {
+            mensaje = "No he podido leer la pegatina. Inténtalo de nuevo."
+            return
+        }
+        val id = tag.id.joinToString("") { "%02X".format(it) }
+        try {
+            val ndef = Ndef.get(tag)
+            if (ndef != null) {
+                val registro = NdefRecord.createMime(
+                    "application/vnd.es.insiteweb.dondeaparque", "guardar".toByteArray()
+                )
+                val mensajeNdef = NdefMessage(arrayOf(registro))
+                ndef.connect()
+                if (ndef.isWritable && ndef.maxSize >= mensajeNdef.byteArrayLength) {
+                    ndef.writeNdefMessage(mensajeNdef)
+                }
+                ndef.close()
+            }
+        } catch (_: Exception) {
+        }
+        AutoGuardadoStore.setNfcEtiqueta(this, id)
+        nfcConfigurada = true
+        mensaje = "Pegatina NFC configurada."
+    }
+
+    /** Lee la pegatina mientras se configura en Ajustes (foreground dispatch). */
+    private fun activarLecturaPegatina() {
+        val adaptador = NfcAdapter.getDefaultAdapter(this)
+        if (adaptador == null) {
+            mensaje = "Este móvil no tiene NFC."
+            esperandoPegatina = false
+            return
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pendiente = PendingIntent.getActivity(
+            this, 2205, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        )
+        val filtros = arrayOf(
+            IntentFilter(NfcAdapter.ACTION_TAG_DISCOVERED),
+            IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED),
+            IntentFilter(NfcAdapter.ACTION_TECH_DISCOVERED)
+        )
+        try {
+            adaptador.enableForegroundDispatch(this, pendiente, filtros, null)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun desactivarLecturaPegatina() {
+        try {
+            NfcAdapter.getDefaultAdapter(this)?.disableForegroundDispatch(this)
+        } catch (_: Exception) {
+        }
     }
 
     /**
@@ -380,6 +542,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (esperandoPegatina) activarLecturaPegatina()
         iniciarUbicacionEnVivo()
         if (grupo != null) {
             actualizarGrupo(mostrarCarga = groupSpots.isEmpty())
@@ -390,6 +553,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        desactivarLecturaPegatina()
         handlerGrupo.removeCallbacks(refrescoGrupo)
         detenerUbicacionEnVivo()
         super.onPause()
@@ -3385,6 +3549,109 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(16.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Guardado automático",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Prioridad: manual, pegatina NFC y Bluetooth. Si ya " +
+                            "hay un aparcamiento de mayor prioridad, los " +
+                            "automáticos no guardan nada.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Bluetooth del coche",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (btNombre.isBlank()) {
+                                    "Sin dispositivo elegido"
+                                } else {
+                                    "Al desconectarse de $btNombre"
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Switch(
+                            checked = btActivo,
+                            onCheckedChange = { valor ->
+                                if (valor) {
+                                    // Aviso destacado previo (exigido por Play):
+                                    // se explica antes de pedir el permiso.
+                                    dialogoAvisoBluetooth = true
+                                } else {
+                                    btActivo = false
+                                    AutoGuardadoStore.setBtActivo(this@MainActivity, false)
+                                }
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { elegirBluetooth() },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("Elegir Bluetooth del coche")
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Pegatina NFC",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (nfcConfigurada) {
+                                    "Pegatina configurada"
+                                } else {
+                                    "Sin pegatina configurada"
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Switch(
+                            checked = nfcActivo,
+                            onCheckedChange = { valor ->
+                                nfcActivo = valor
+                                AutoGuardadoStore.setNfcActivo(this@MainActivity, valor)
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            esperandoPegatina = true
+                            activarLecturaPegatina()
+                            mensaje = "Acerca el móvil a la pegatina NFC."
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            if (esperandoPegatina) {
+                                "Esperando la pegatina…"
+                            } else {
+                                "Configurar pegatina NFC"
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer
@@ -3399,7 +3666,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.3.3",
+                            "¿Dónde he aparcado? 2.4.1",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -3409,13 +3676,44 @@ class MainActivity : ComponentActivity() {
                     Text(
                         "Guardado manual con un toque, flecha brújula hasta tu " +
                             "coche, planta y plaza del parking, recordatorio de " +
-                            "zona azul/verde y grupo compartido. Sin cuentas y " +
-                            "sin ubicación en segundo plano.",
+                            "zona azul/verde, grupo compartido y guardado " +
+                            "automático opcional por Bluetooth o pegatina NFC.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
+        }
+        if (dialogoAvisoBluetooth) {
+            AlertDialog(
+                onDismissRequest = { dialogoAvisoBluetooth = false },
+                title = { Text("Guardado automático por Bluetooth") },
+                text = {
+                    Text(
+                        "Si activas esta opción, la app accederá a tu " +
+                            "ubicación en segundo plano solo cuando se " +
+                            "desconecte el Bluetooth de tu coche, para " +
+                            "guardar dónde has aparcado aunque la app esté " +
+                            "cerrada. La posición se guarda en tu móvil y " +
+                            "solo se comparte con tu grupo si estás en uno. " +
+                            "No se usa para publicidad ni seguimiento, y " +
+                            "puedes desactivarlo cuando quieras en Ajustes."
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        dialogoAvisoBluetooth = false
+                        btActivo = true
+                        AutoGuardadoStore.setBtActivo(this@MainActivity, true)
+                        pedirPermisosAuto()
+                    }) { Text("Activar") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { dialogoAvisoBluetooth = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
         }
     }
 
