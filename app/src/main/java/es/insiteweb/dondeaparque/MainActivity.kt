@@ -9,6 +9,7 @@ import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -247,6 +248,8 @@ class MainActivity : ComponentActivity() {
     private var nfcConfigurada by mutableStateOf(false)
     private var esperandoPegatina by mutableStateOf(false)
     private var dialogoAvisoBluetooth by mutableStateOf(false)
+    private var estadoAutoGuardado by mutableStateOf("")
+    private var dispositivosBluetooth by mutableStateOf<List<Pair<String, String>>>(emptyList())
     private var menuAbierto by mutableStateOf(false)
 
     /** Pide el permiso de ubicación cuando hace falta. */
@@ -266,7 +269,45 @@ class MainActivity : ComponentActivity() {
     /** Permisos del guardado automático, pedidos solo al activarlo. */
     private val permisoAutoLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) { resultado ->
+        val ubicacionOk = resultado[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            resultado[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            tienePermiso()
+        if (!ubicacionOk) {
+            estadoAutoGuardado = "Sin permiso de ubicación no puede funcionar el guardado automático."
+            return@registerForActivityResult
+        }
+        // Android exige pedir la ubicación en segundo plano aparte,
+        // después de conceder la de primer plano.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permisoFondoLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+
+    private val permisoFondoLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedido ->
+        estadoAutoGuardado = if (concedido) {
+            "Guardado automático listo. Elige el Bluetooth de tu coche."
+        } else {
+            "Falta permitir la ubicación «siempre» para guardar con la app cerrada."
+        }
+    }
+
+    private val permisoBluetoothLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedido ->
+        if (concedido) {
+            mostrarDispositivosBluetooth()
+        } else {
+            estadoAutoGuardado =
+                "Sin permiso de dispositivos cercanos no puedo ver el Bluetooth de tu coche."
+        }
+    }
 
     private fun pedirPermisosAuto() {
         val permisos = mutableListOf(
@@ -276,20 +317,33 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             permisos.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            permisos.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        }
         permisoAutoLauncher.launch(permisos.toTypedArray())
     }
 
-    /** Elige el Bluetooth del coche entre los emparejados (el primero si hay varios se cambia repitiendo). */
-    @SuppressLint("MissingPermission")
+    /** Botón «Elegir Bluetooth del coche»: pide permiso y abre el selector. */
     private fun elegirBluetooth() {
-        pedirPermisosAuto()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.BLUETOOTH_CONNECT
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            estadoAutoGuardado = "Concede el permiso de dispositivos cercanos para elegir tu coche."
+            permisoBluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        mostrarDispositivosBluetooth()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun mostrarDispositivosBluetooth() {
         val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adaptador = manager?.adapter
         if (adaptador == null) {
-            mensaje = "Este móvil no tiene Bluetooth."
+            estadoAutoGuardado = "Este móvil no tiene Bluetooth."
+            return
+        }
+        if (!adaptador.isEnabled) {
+            estadoAutoGuardado = "Activa el Bluetooth del móvil y vuelve a pulsar el botón."
             return
         }
         val emparejados = try {
@@ -298,21 +352,18 @@ class MainActivity : ComponentActivity() {
             emptyList()
         }
         if (emparejados.isEmpty()) {
-            mensaje = "No hay dispositivos Bluetooth emparejados. Empareja primero el coche."
+            estadoAutoGuardado =
+                "No hay dispositivos Bluetooth emparejados. Empareja primero el coche en los ajustes del móvil."
             return
         }
-        // Si ya hay uno elegido, pasa al siguiente de la lista.
-        val actual = AutoGuardadoStore.btDireccion(this)
-        val indice = emparejados.indexOfFirst { it.address == actual }
-        val elegido = emparejados[(indice + 1) % emparejados.size]
-        val nombre = try {
-            elegido.name ?: elegido.address
-        } catch (_: Exception) {
-            elegido.address
+        dispositivosBluetooth = emparejados.map { dispositivo ->
+            val nombre = try {
+                dispositivo.name ?: dispositivo.address
+            } catch (_: Exception) {
+                dispositivo.address
+            }
+            dispositivo.address to nombre
         }
-        AutoGuardadoStore.setBtDispositivo(this, elegido.address, nombre)
-        btNombre = nombre
-        mensaje = "Bluetooth del coche: $nombre. Pulsa de nuevo para cambiar."
     }
 
     /** Permiso de cámara (solo para «Hacer foto»; la galería no lo necesita). */
@@ -476,31 +527,53 @@ class MainActivity : ComponentActivity() {
             return
         }
         val id = tag.id.joinToString("") { "%02X".format(it) }
+        var escrita = false
         try {
+            val registro = NdefRecord.createMime(
+                "application/vnd.es.insiteweb.dondeaparque", "guardar".toByteArray()
+            )
+            val mensajeNdef = NdefMessage(arrayOf(registro))
             val ndef = Ndef.get(tag)
             if (ndef != null) {
-                val registro = NdefRecord.createMime(
-                    "application/vnd.es.insiteweb.dondeaparque", "guardar".toByteArray()
-                )
-                val mensajeNdef = NdefMessage(arrayOf(registro))
                 ndef.connect()
                 if (ndef.isWritable && ndef.maxSize >= mensajeNdef.byteArrayLength) {
                     ndef.writeNdefMessage(mensajeNdef)
+                    escrita = true
                 }
                 ndef.close()
+            } else {
+                val formateable = NdefFormatable.get(tag)
+                if (formateable != null) {
+                    formateable.connect()
+                    formateable.format(mensajeNdef)
+                    formateable.close()
+                    escrita = true
+                }
             }
         } catch (_: Exception) {
+            escrita = false
         }
-        AutoGuardadoStore.setNfcEtiqueta(this, id)
-        nfcConfigurada = true
-        mensaje = "Pegatina NFC configurada."
+        if (escrita) {
+            AutoGuardadoStore.setNfcEtiqueta(this, id)
+            nfcConfigurada = true
+            estadoAutoGuardado = "Pegatina NFC configurada. Al acercar el móvil se guardará la posición."
+            mensaje = "Pegatina NFC configurada."
+        } else {
+            estadoAutoGuardado =
+                "No he podido escribir esa pegatina. Prueba con una pegatina NFC regrabable (NTAG213 o similar)."
+        }
     }
 
     /** Lee la pegatina mientras se configura en Ajustes (foreground dispatch). */
     private fun activarLecturaPegatina() {
         val adaptador = NfcAdapter.getDefaultAdapter(this)
         if (adaptador == null) {
-            mensaje = "Este móvil no tiene NFC."
+            estadoAutoGuardado = "Este móvil no tiene NFC."
+            esperandoPegatina = false
+            return
+        }
+        if (!adaptador.isEnabled) {
+            estadoAutoGuardado = "Activa el NFC en los ajustes del móvil y vuelve a pulsar el botón."
             esperandoPegatina = false
             return
         }
@@ -1765,7 +1838,7 @@ class MainActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val destinos = listOf(
-                            Triple(Pantalla.INICIO, IconoParking, "Inicio"),
+                            Triple(Pantalla.INICIO, Icons.Filled.Home, "Inicio"),
                             Triple(Pantalla.COCHES, IconoCoche, "Vehículos"),
                             null,
                             Triple(Pantalla.GRUPO, IconoGrupo, "Grupo"),
@@ -3631,9 +3704,13 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = {
+                            if (!tienePermiso()) pedirPermisosAuto()
                             esperandoPegatina = true
                             activarLecturaPegatina()
-                            mensaje = "Acerca el móvil a la pegatina NFC."
+                            if (esperandoPegatina) {
+                                estadoAutoGuardado =
+                                    "Acerca la parte trasera del móvil a la pegatina NFC y mantenla unos segundos."
+                            }
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(50)
@@ -3644,6 +3721,14 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 "Configurar pegatina NFC"
                             }
+                        )
+                    }
+                    if (estadoAutoGuardado.isNotBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            estadoAutoGuardado,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -3666,7 +3751,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.4.1",
+                            "¿Dónde he aparcado? 2.4.2",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -3683,6 +3768,40 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+        if (dispositivosBluetooth.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { dispositivosBluetooth = emptyList() },
+                title = { Text("Bluetooth del coche") },
+                text = {
+                    Column {
+                        Text("Elige el Bluetooth de tu coche:")
+                        Spacer(Modifier.height(8.dp))
+                        for ((direccion, nombre) in dispositivosBluetooth) {
+                            TextButton(
+                                onClick = {
+                                    AutoGuardadoStore.setBtDispositivo(
+                                        this@MainActivity, direccion, nombre
+                                    )
+                                    btNombre = nombre
+                                    dispositivosBluetooth = emptyList()
+                                    estadoAutoGuardado =
+                                        "Bluetooth del coche: $nombre. Activa el interruptor para guardar al desconectarse."
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(nombre, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { dispositivosBluetooth = emptyList() }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
         }
         if (dialogoAvisoBluetooth) {
             AlertDialog(
