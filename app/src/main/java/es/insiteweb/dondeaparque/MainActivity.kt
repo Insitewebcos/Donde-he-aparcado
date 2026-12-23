@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -1895,7 +1896,7 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         if (sinLeer > 9) "9+" else sinLeer.toString(),
                                         color = Color.White,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         lineHeight = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center,
@@ -1989,7 +1990,7 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (seleccionado) MaterialTheme.colorScheme.onErrorContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, softWrap = false
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -2030,7 +2031,7 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1, softWrap = false
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -2157,7 +2158,7 @@ class MainActivity : ComponentActivity() {
                                         color = if (elegido) {
                                             MaterialTheme.colorScheme.onSecondaryContainer
                                         } else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1, softWrap = false
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -2183,7 +2184,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Nuevo",
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1, softWrap = false
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -2293,7 +2294,7 @@ class MainActivity : ComponentActivity() {
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            TextButton(
+                                            TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                                 onClick = { dialogoEditarAviso = true }
                                             ) {
                                                 Text(
@@ -2346,7 +2347,7 @@ class MainActivity : ComponentActivity() {
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         tituloSpot(actual),
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -2389,9 +2390,9 @@ class MainActivity : ComponentActivity() {
                                 // Aviso de zona: añadir, editar o eliminar.
                                 Spacer(Modifier.height(12.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
+                                    OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                         onClick = { dialogoEditarAviso = true },
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(50)
                                     ) {
                                         Icon(
@@ -2403,13 +2404,13 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             if (actual.limite > 0L) "Editar aviso"
                                             else "Añadir aviso",
-                                            maxLines = 1, softWrap = false
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (actual.limite > 0L) {
-                                        OutlinedButton(
+                                        OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                             onClick = { actualizarAviso(actual, 0L) },
-                                            modifier = Modifier.weight(1f).height(48.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Icon(
@@ -2422,15 +2423,15 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 "Eliminar aviso",
                                                 color = MaterialTheme.colorScheme.onErrorContainer,
-                                                maxLines = 1, softWrap = false
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                 }
                                 Spacer(Modifier.height(16.dp))
-                                Button(
+                                Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                     onClick = { comoLlegar(actual) },
-                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                                     shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Petroleo,
@@ -2441,56 +2442,58 @@ class MainActivity : ComponentActivity() {
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         "Cómo llegar",
-                                        fontSize = 17.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
+                                    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                         onClick = { verEnMapa(actual) },
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(50),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
                                     ) {
-                                        Icon(IconoMapa, contentDescription = null)
+                                        Icon(IconoMapa, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Mapa", fontWeight = FontWeight.SemiBold)
+                                        Text("Mapa", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Button(
+                                    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                         onClick = { compartirSpot(actual) },
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(50),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.errorContainer,
                                             contentColor = MaterialTheme.colorScheme.onErrorContainer
                                         )
                                     ) {
-                                        Icon(Icons.Filled.Share, contentDescription = null)
+                                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Compartir", fontWeight = FontWeight.SemiBold)
+                                        Text("Compartir", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Button(
-                                        onClick = { borrarActual() },
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    onClick = { borrarActual() },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(50),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                     ) {
-                                        Icon(Icons.Filled.Check, contentDescription = null)
+                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(
                                             "Ya lo tengo",
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 1, softWrap = false
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
                             }
                         }
                     }
@@ -2506,7 +2509,7 @@ class MainActivity : ComponentActivity() {
                                 "Aparcamientos del grupo",
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(
+                            TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                 onClick = { actualizarGrupo() },
                                 enabled = !cargandoGrupo
                             ) {
@@ -2560,7 +2563,7 @@ class MainActivity : ComponentActivity() {
                     notificacionesLeidas = notificaciones.size
                 },
                 icon = { Icon(IconoCampana, contentDescription = null) },
-                title = { Text("Notificaciones") },
+                title = { Text("Notificaciones", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Column(
                         modifier = Modifier
@@ -2605,14 +2608,14 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     if (notificaciones.isNotEmpty()) {
-                        TextButton(onClick = {
+                        TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                             notificaciones = emptyList()
                             notificacionesLeidas = 0
                         }) { Text("Vaciar") }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         dialogoNotificaciones = false
                         notificacionesLeidas = notificaciones.size
                     }) { Text("Cerrar") }
@@ -2754,7 +2757,7 @@ class MainActivity : ComponentActivity() {
                                             color = if (elegido) {
                                                 MaterialTheme.colorScheme.onSecondaryContainer
                                             } else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1, softWrap = false
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                         if (elegido) {
                                             Spacer(Modifier.width(6.dp))
@@ -2860,7 +2863,7 @@ class MainActivity : ComponentActivity() {
                                         OutlinedTextField(
                                             value = plaza,
                                             onValueChange = { plaza = it.take(12) },
-                                            label = { Text("Número de plaza (opcional)") },
+                                            label = { Text("Número de plaza (opcional)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             singleLine = true,
                                             shape = RoundedCornerShape(16.dp),
                                             modifier = Modifier.fillMaxWidth()
@@ -2887,27 +2890,27 @@ class MainActivity : ComponentActivity() {
                                                 contentScale = ContentScale.Crop
                                             )
                                             Spacer(Modifier.height(4.dp))
-                                            TextButton(onClick = { fotoPendiente = null }) {
+                                            TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { fotoPendiente = null }) {
                                                 Text("Quitar foto")
                                             }
                                         }
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            OutlinedButton(
+                                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                                 onClick = { hacerFoto() },
-                                                modifier = Modifier.weight(1f).height(48.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                                 shape = RoundedCornerShape(50)
                                             ) {
                                                 Icon(IconoCamara, contentDescription = null)
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("Cámara")
                                             }
-                                            OutlinedButton(
+                                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                                 onClick = {
                                                     fotoGaleriaLauncher.launch("image/*")
                                                 },
-                                                modifier = Modifier.weight(1f).height(48.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                                 shape = RoundedCornerShape(50)
                                             ) {
                                                 Icon(IconoGaleria, contentDescription = null)
@@ -2949,16 +2952,16 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
+                        OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                             onClick = cerrarHoja,
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                             shape = RoundedCornerShape(50)
                         ) { Text("Cancelar") }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                 onClick = cerrarHoja,
-                                modifier = Modifier.weight(1f).height(60.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 60.dp),
                                 shape = RoundedCornerShape(50)
                             ) { Text("Cancelar", fontWeight = FontWeight.SemiBold) }
                             BotonPrincipal(
@@ -3004,7 +3007,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { dialogoCoches = false },
                 icon = { Icon(IconoCoche, contentDescription = null) },
-                title = { Text("Añadir vehículo") },
+                title = { Text("Añadir vehículo", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Column {
                         SelectorTipoVehiculo(tipoCoche) { tipoCoche = it }
@@ -3012,7 +3015,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = nombreCoche,
                             onValueChange = { nombreCoche = it },
-                            label = { Text("Nombre *") },
+                            label = { Text("Nombre *", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -3020,14 +3023,14 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = marcaCoche,
                             onValueChange = { marcaCoche = it },
-                            label = { Text("Marca (opcional)") },
+                            label = { Text("Marca (opcional)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         if (nombreCoche.isBlank()) {
                             mensaje = "El nombre del coche es obligatorio."
                         } else if (anadirCoche(nombreCoche.trim(), marcaCoche.trim(), tipoCoche)) {
@@ -3036,7 +3039,7 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Guardar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoCoches = false }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { dialogoCoches = false }) {
                         Text("Cancelar")
                     }
                 }
@@ -3051,7 +3054,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { cocheAEditar = null },
                 icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                title = { Text("Editar vehículo") },
+                title = { Text("Editar vehículo", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Column {
                         SelectorTipoVehiculo(tipoEditar) { tipoEditar = it }
@@ -3059,7 +3062,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = nombreEditar,
                             onValueChange = { nombreEditar = it },
-                            label = { Text("Nombre *") },
+                            label = { Text("Nombre *", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -3067,14 +3070,14 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = marcaEditar,
                             onValueChange = { marcaEditar = it },
-                            label = { Text("Marca (opcional)") },
+                            label = { Text("Marca (opcional)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         if (nombreEditar.isBlank()) {
                             mensaje = "El nombre del coche es obligatorio."
                         } else if (editarCoche(coche, nombreEditar.trim(), marcaEditar.trim(), tipoEditar)) {
@@ -3083,7 +3086,7 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Guardar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { cocheAEditar = null }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { cocheAEditar = null }) {
                         Text("Cancelar")
                     }
                 }
@@ -3097,7 +3100,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { cocheABorrar = null },
                 icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                title = { Text("Borrar vehículo") },
+                title = { Text("Borrar vehículo", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Text(
                         if (grupo == null) {
@@ -3115,13 +3118,13 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         cocheABorrar = null
                         borrarCoche(coche)
                     }) { Text("Sí, borrar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { cocheABorrar = null }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { cocheABorrar = null }) {
                         Text("Cancelar")
                     }
                 }
@@ -3133,16 +3136,16 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { dialogoBorrarActual = false },
                 icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                title = { Text("Eliminar aparcamiento") },
+                title = { Text("Eliminar aparcamiento", style = MaterialTheme.typography.titleMedium) },
                 text = { Text("Se borrará el aparcamiento actual. El historial anterior se conserva.") },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         dialogoBorrarActual = false
                         borrarActual()
                     }) { Text("Borrar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoBorrarActual = false }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { dialogoBorrarActual = false }) {
                         Text("Cancelar")
                     }
                 }
@@ -3168,7 +3171,7 @@ class MainActivity : ComponentActivity() {
                 AlertDialog(
                     onDismissRequest = { dialogoEditarAviso = false },
                     icon = { Icon(Icons.Filled.Notifications, contentDescription = null) },
-                    title = { Text("Aviso de zona azul/verde/naranja") },
+                    title = { Text("Aviso de zona", style = MaterialTheme.typography.titleMedium) },
                     text = {
                         Column(
                             modifier = Modifier.verticalScroll(rememberScrollState())
@@ -3191,30 +3194,30 @@ class MainActivity : ComponentActivity() {
                             if (actualAviso.limite > ahoraDialogo) {
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
+                                    OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                         onClick = {
                                             minutosEditar =
                                                 (minutosEditar + 30).coerceAtMost(24 * 60)
                                             sincronizar++
                                         },
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(50)
-                                    ) { Text("+30 min", maxLines = 1, softWrap = false) }
-                                    OutlinedButton(
+                                    ) { Text("+30 min", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                         onClick = {
                                             minutosEditar =
                                                 (minutosEditar + 60).coerceAtMost(24 * 60)
                                             sincronizar++
                                         },
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(50)
-                                    ) { Text("+1 h", maxLines = 1, softWrap = false) }
+                                    ) { Text("+1 h", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
                             }
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = {
+                        TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                             dialogoEditarAviso = false
                             if (minutosEditar > 0) {
                                 pedirPermisoNotificaciones()
@@ -3228,7 +3231,7 @@ class MainActivity : ComponentActivity() {
                         }) { Text("Guardar aviso") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { dialogoEditarAviso = false }) {
+                        TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { dialogoEditarAviso = false }) {
                             Text("Cancelar")
                         }
                     }
@@ -3241,7 +3244,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { codigoCreado = null },
                 icon = { Icon(IconoGrupo, contentDescription = null) },
-                title = { Text("Grupo creado") },
+                title = { Text("Grupo creado", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Text(
                         "Tu código de grupo es $codigo.\n\n" +
@@ -3250,7 +3253,7 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { codigoCreado = null }) { Text("Entendido") }
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { codigoCreado = null }) { Text("Entendido") }
                 }
             )
         }
@@ -3266,7 +3269,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { responderCompartirCoches(pregunta, false) },
                 icon = { Icon(IconoGrupo, contentDescription = null) },
-                title = { Text("Coches del grupo") },
+                title = { Text("Coches del grupo", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Column {
                         Text(
@@ -3296,12 +3299,12 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { responderCompartirCoches(pregunta, true) }) {
-                        Text("Compartir")
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { responderCompartirCoches(pregunta, true) }) {
+                        Text("Compartir", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { responderCompartirCoches(pregunta, false) }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { responderCompartirCoches(pregunta, false) }) {
                         Text("No compartir")
                     }
                 }
@@ -3313,18 +3316,18 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { dialogoSalirGrupo = false },
                 icon = { Icon(Icons.Filled.ExitToApp, contentDescription = null) },
-                title = { Text("Salir del grupo") },
+                title = { Text("Salir del grupo", style = MaterialTheme.typography.titleMedium) },
                 text = { Text("¿Seguro que quieres salir del grupo? Tus aparcamientos " +
                     "locales seguirán guardados en este móvil y te quedarás " +
                     "una copia de los coches del grupo.") },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         dialogoSalirGrupo = false
                         salirGrupo()
                     }) { Text("Salir") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoSalirGrupo = false }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { dialogoSalirGrupo = false }) {
                         Text("Cancelar")
                     }
                 }
@@ -3337,18 +3340,18 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { spotGrupoAOcultar = null },
                 icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                title = { Text("Eliminar de tu vista") },
+                title = { Text("Eliminar de tu vista", style = MaterialTheme.typography.titleMedium) },
                 text = { Text("¿Eliminar este aparcamiento de tu vista? Solo " +
                     "desaparecerá en este móvil; los demás miembros del grupo " +
                     "seguirán viéndolo.") },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         spotGrupoAOcultar = null
                         ocultarSpotGrupo(spot)
                     }) { Text("Borrar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { spotGrupoAOcultar = null }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { spotGrupoAOcultar = null }) {
                         Text("Cancelar")
                     }
                 }
@@ -3371,7 +3374,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            TextButton(onClick = { fotoAmpliada = null }) {
+                            TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { fotoAmpliada = null }) {
                                 Text("Cerrar")
                             }
                         }
@@ -3448,7 +3451,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.width(8.dp))
                         Text(
                             tituloGroupSpot(groupSpot),
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
@@ -3482,11 +3485,11 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     Spacer(Modifier.height(16.dp))
-                    Button(
+                    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                         onClick = {
                             comoLlegarCoords(groupSpot.latitud, groupSpot.longitud)
                         },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Petroleo,
@@ -3497,13 +3500,13 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.width(8.dp))
                         Text(
                             "Cómo llegar",
-                            fontSize = 17.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                             onClick = {
                                 verEnMapaCoords(
                                     groupSpot.latitud,
@@ -3511,29 +3514,29 @@ class MainActivity : ComponentActivity() {
                                     tituloGroupSpot(groupSpot)
                                 )
                             },
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         ) {
-                            Icon(IconoMapa, contentDescription = null)
+                            Icon(IconoMapa, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Mapa", fontWeight = FontWeight.SemiBold)
+                            Text("Mapa", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Button(
+                        Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                             onClick = { compartirGroupSpot(groupSpot) },
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer
                             )
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = null)
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Compartir", fontWeight = FontWeight.SemiBold)
+                            Text("Compartir", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -3753,9 +3756,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Button(
+            Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                 onClick = { dialogoCoches = true },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 shape = RoundedCornerShape(50)
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
@@ -3811,12 +3814,12 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = nombreCrear,
                             onValueChange = { nombreCrear = it },
-                            label = { Text("Tu nombre (p. ej. Marcos)") },
+                            label = { Text("Tu nombre (p. ej. Marcos)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
-                        Button(
+                        Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                             onClick = {
                                 if (nombreCrear.isBlank()) {
                                     mensaje = "Escribe tu nombre para que el grupo " +
@@ -3826,7 +3829,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             enabled = !cargandoGrupo,
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                             shape = RoundedCornerShape(50)
                         ) {
                             Icon(IconoGrupo, contentDescription = null)
@@ -3859,7 +3862,7 @@ class MainActivity : ComponentActivity() {
                                 codigoUnirse = it.uppercase()
                                     .filter { c -> c.isLetterOrDigit() }.take(6)
                             },
-                            label = { Text("Código del grupo (6 caracteres)") },
+                            label = { Text("Código del grupo (6 caracteres)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -3867,15 +3870,15 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(
                             value = nombreUnirse,
                             onValueChange = { nombreUnirse = it },
-                            label = { Text("Tu nombre (p. ej. Marcos)") },
+                            label = { Text("Tu nombre (p. ej. Marcos)", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
-                        Button(
+                        Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                             onClick = { unirseGrupo(codigoUnirse, nombreUnirse.trim()) },
                             enabled = !cargandoGrupo,
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                             shape = RoundedCornerShape(50)
                         ) {
                             Icon(IconoGrupo, contentDescription = null)
@@ -3906,18 +3909,18 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                 onClick = { copiarCodigoGrupo() },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(50)
                             ) {
-                                Icon(IconoCopiar, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Copiar código")
+                                Icon(IconoCopiar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Copiar código", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            OutlinedButton(
+                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                 onClick = { compartirCodigoGrupo() },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Icon(
@@ -3926,30 +3929,30 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Compartir")
+                                Text("Compartir", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 onClick = { actualizarGrupo() },
                                 enabled = !cargandoGrupo,
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(50)
                             ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Actualizar")
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Actualizar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            OutlinedButton(
+                            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                 onClick = { dialogoSalirGrupo = true },
                                 enabled = !cargandoGrupo,
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(50)
                             ) {
-                                Icon(Icons.Filled.ExitToApp, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Salir del grupo")
+                                Icon(Icons.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Salir del grupo", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -3960,17 +3963,17 @@ class MainActivity : ComponentActivity() {
                 }
                 if (HiddenGroupSpots.load(this@MainActivity, grupo!!.code).isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
-                    OutlinedButton(
+                    OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                         onClick = {
                             HiddenGroupSpots.clear(this@MainActivity, grupo!!.code)
                             actualizarGrupo()
                         },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(50)
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Mostrar aparcamientos eliminados de mi vista")
+                        Text("Mostrar aparcamientos eliminados de mi vista", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -4178,9 +4181,9 @@ class MainActivity : ComponentActivity() {
                         } else textoCoche(vinculado.nombre, vinculado.marca)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Button(
+                    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                         onClick = { elegirBluetooth() },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Petroleo,
@@ -4195,11 +4198,11 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(10.dp))
                     var desplegarVinculado by remember { mutableStateOf(false) }
                     Box(Modifier.fillMaxWidth()) {
-                        OutlinedButton(
+                        OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                             onClick = { desplegarVinculado = true },
                             enabled = coches.isNotEmpty(),
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().height(56.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                         ) {
                             Text(
                                 if (vinculado != null) {
@@ -4285,7 +4288,7 @@ class MainActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
+                    OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                         onClick = {
                             if (!tienePermiso()) pedirPermisosAuto()
                             esperandoPegatina = true
@@ -4295,7 +4298,7 @@ class MainActivity : ComponentActivity() {
                                     "Acerca la parte trasera del móvil a la pegatina NFC y mantenla unos segundos."
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
@@ -4335,7 +4338,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.4.4",
+                            "¿Dónde he aparcado? 2.4.5",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -4356,13 +4359,13 @@ class MainActivity : ComponentActivity() {
         if (dispositivosBluetooth.isNotEmpty()) {
             AlertDialog(
                 onDismissRequest = { dispositivosBluetooth = emptyList() },
-                title = { Text("Bluetooth del coche") },
+                title = { Text("Bluetooth del coche", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Column {
                         Text("Elige el Bluetooth de tu coche:")
                         Spacer(Modifier.height(8.dp))
                         for ((direccion, nombre) in dispositivosBluetooth) {
-                            TextButton(
+                            TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                                 onClick = {
                                     AutoGuardadoStore.setBtDispositivo(
                                         this@MainActivity, direccion, nombre
@@ -4381,7 +4384,7 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {},
                 dismissButton = {
-                    TextButton(onClick = { dispositivosBluetooth = emptyList() }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { dispositivosBluetooth = emptyList() }) {
                         Text("Cancelar")
                     }
                 }
@@ -4390,7 +4393,7 @@ class MainActivity : ComponentActivity() {
         if (dialogoAvisoBluetooth) {
             AlertDialog(
                 onDismissRequest = { dialogoAvisoBluetooth = false },
-                title = { Text("Guardado automático por Bluetooth") },
+                title = { Text("Guardado automático por Bluetooth", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Text(
                         "Si activas esta opción, la app accederá a tu " +
@@ -4404,7 +4407,7 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 confirmButton = {
-                    Button(onClick = {
+                    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         dialogoAvisoBluetooth = false
                         btActivo = true
                         AutoGuardadoStore.setBtActivo(this@MainActivity, true)
@@ -4412,7 +4415,7 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Activar") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { dialogoAvisoBluetooth = false }) {
+                    TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { dialogoAvisoBluetooth = false }) {
                         Text("Cancelar")
                     }
                 }
@@ -4432,7 +4435,7 @@ private fun BotonPrincipal(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    Button(
+    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
         onClick = onClick,
         enabled = enabled,
         colors = ButtonDefaults.buttonColors(
@@ -4442,7 +4445,7 @@ private fun BotonPrincipal(
             disabledContentColor = Color.White.copy(alpha = 0.6f)
         ),
         modifier = modifier
-            .height(60.dp)
+            .heightIn(min = 60.dp)
             .background(
                 if (enabled) DegradadoPrincipal
                 else Brush.horizontalGradient(listOf(Ambar.copy(alpha = 0.5f), Coral.copy(alpha = 0.5f))),
@@ -4451,7 +4454,7 @@ private fun BotonPrincipal(
     ) {
         Icon(icono, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text(texto, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(texto, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -4477,7 +4480,7 @@ private fun InsigniaPlantaPlaza(planta: String, plaza: String) {
             color = Color.White,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            maxLines = 1, softWrap = false
+            maxLines = 1, overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -4534,7 +4537,7 @@ private fun HeroeDistancia(
                         .background(Ambar),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("P", color = Color(0xFF4A2E00), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("P", color = Color(0xFF4A2E00), fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(
@@ -4553,7 +4556,7 @@ private fun HeroeDistancia(
                 Text(
                     "Distancia sin calcular",
                     color = Color.White,
-                    fontSize = 30.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(4.dp))
@@ -4575,7 +4578,7 @@ private fun HeroeDistancia(
                         Text(
                             "¡Llegaste!",
                             color = Color.White,
-                            fontSize = 28.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -4601,7 +4604,7 @@ private fun HeroeDistancia(
                             "N",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 5.dp)
@@ -4626,9 +4629,10 @@ private fun HeroeDistancia(
                         Text(
                             formatearDistanciaUnidades(metros, unidades),
                             color = Color.White,
-                            fontSize = 46.sp,
+                            fontSize = 38.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1, softWrap = false
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             "${minutosAndando(metros)} min andando" +
@@ -4642,10 +4646,10 @@ private fun HeroeDistancia(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(Color.White.copy(alpha = 0.20f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(IconoReloj, contentDescription = null, tint = Ambar, modifier = Modifier.size(16.dp))
+                            Icon(IconoReloj, contentDescription = null, tint = Ambar, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 "Llegas sobre las " +
@@ -4653,7 +4657,7 @@ private fun HeroeDistancia(
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, softWrap = false
+                                maxLines = 2
                             )
                         }
                     }
@@ -4704,18 +4708,18 @@ private fun BotonesIrEliminar(onIr: () -> Unit, onEliminar: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Button(
+        Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
             onClick = onIr,
-            modifier = Modifier.weight(1f).height(48.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             shape = RoundedCornerShape(50)
         ) {
             Icon(IconoNavegacion, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Ir")
         }
-        OutlinedButton(
+        OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
             onClick = onEliminar,
-            modifier = Modifier.weight(1f).height(48.dp),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             shape = RoundedCornerShape(50)
         ) {
             Icon(Icons.Filled.Delete, contentDescription = null)
@@ -4896,7 +4900,7 @@ private fun ChipDato(
                     MaterialTheme.colorScheme.secondaryContainer
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -5029,21 +5033,21 @@ private fun BotonOpcion(
     if (seleccionado) {
         Button(
             onClick = onClick,
-            modifier = modifier.height(48.dp),
+            modifier = modifier.heightIn(min = 48.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = colorSeleccion,
                 contentColor = colorTextoSeleccion
             ),
             shape = RoundedCornerShape(50),
-            contentPadding = PaddingValues(horizontal = 4.dp)
-        ) { Text(texto, maxLines = 1, softWrap = false) }
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+        ) { Text(texto, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     } else {
         OutlinedButton(
             onClick = onClick,
-            modifier = modifier.height(48.dp),
+            modifier = modifier.heightIn(min = 48.dp),
             shape = RoundedCornerShape(50),
-            contentPadding = PaddingValues(horizontal = 4.dp)
-        ) { Text(texto, maxLines = 1, softWrap = false) }
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+        ) { Text(texto, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 
@@ -5083,11 +5087,11 @@ private fun SelectorPlanta(planta: String, onPlanta: (String) -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth()) {
-            OutlinedButton(
+            OutlinedButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
                 onClick = { desplegado = true },
                 enabled = signo != null,
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(56.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             ) {
                 Text(
                     if (signo != null && numero != null) {
@@ -5152,14 +5156,18 @@ private fun SelectorAvisoZona(
         onMinutos(total)
     }
     Column {
+        // «Sin aviso» a todo el ancho y, debajo, Horas/Minutos alineados:
+        // en el diálogo estrecho la fila de tres partía la etiqueta
+        // «Minutos» y desalineaba los campos.
+        BotonOpcion(
+            "Sin aviso", minutos == 0, Modifier.fillMaxWidth(),
+            colorSeleccion = Ambar, colorTextoSeleccion = Color(0xFF4A2E00)
+        ) { aplicar(0) }
+        Spacer(Modifier.height(8.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BotonOpcion(
-                "Sin aviso", minutos == 0, Modifier.weight(1.2f),
-                colorSeleccion = Ambar, colorTextoSeleccion = Color(0xFF4A2E00)
-            ) { aplicar(0) }
             OutlinedTextField(
                 value = horasTexto,
                 onValueChange = { valor ->
@@ -5169,7 +5177,7 @@ private fun SelectorAvisoZona(
                     val mins = (minutosTexto.toIntOrNull() ?: 0).coerceAtMost(59)
                     onMinutos(horas * 60 + if (horas == 24) 0 else mins)
                 },
-                label = { Text("Horas") },
+                label = { Text("Horas", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(16.dp),
@@ -5184,7 +5192,7 @@ private fun SelectorAvisoZona(
                     val horas = (horasTexto.toIntOrNull() ?: 0).coerceAtMost(24)
                     onMinutos(horas * 60 + if (horas == 24) 0 else mins)
                 },
-                label = { Text("Minutos") },
+                label = { Text("Minutos", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(16.dp),
@@ -5269,9 +5277,9 @@ private fun FilaChecklist(hecho: Boolean, titulo: String, detalle: String) {
 /** Botón que despliega o esconde los aparcamientos del grupo. */
 @Composable
 private fun BotonVerGrupo(mostrar: Boolean, onClick: () -> Unit) {
-    Button(
+    Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = RoundedCornerShape(50),
         colors = ButtonDefaults.buttonColors(
             containerColor = Petroleo,
@@ -5284,7 +5292,8 @@ private fun BotonVerGrupo(mostrar: Boolean, onClick: () -> Unit) {
             if (mostrar) "Esconder aparcamientos del grupo"
             else "Ver aparcamientos del grupo",
             fontWeight = FontWeight.Bold,
-            maxLines = 1, softWrap = false
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -5340,7 +5349,7 @@ private fun SelectorTipoVehiculo(
                             else FontWeight.Normal,
                             color = if (seleccionado) MaterialTheme.colorScheme.onSecondaryContainer
                             else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1, softWrap = false
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
