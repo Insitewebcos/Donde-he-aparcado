@@ -33,9 +33,26 @@ private val EsquemaClaro = lightColorScheme(
     onSurface = TextoOscuro,
     surfaceVariant = Color(0xFFF3E8D8),
     onSurfaceVariant = TextoSuave,
+    // Contenedores de superficie en blanco/crema (2.4.5): sin definirlos,
+    // Material3 usa su lila por defecto en diálogos (surfaceContainerHigh),
+    // menús desplegables y hojas, que no encaja con la paleta. Así todos
+    // los formularios y diálogos quedan blancos sin tocar cada pantalla.
+    surfaceBright = Color.White,
+    surfaceDim = Color(0xFFF7EBD9),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color(0xFFFFFCF6),
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color.White,
+    inverseSurface = TextoOscuro,
+    inverseOnSurface = FondoClaro,
+    inversePrimary = Color(0xFF4DD8C4),
     outline = Color(0xFFC9BBA6),
+    outlineVariant = Color(0xFFE3D5BE),
     error = Color(0xFFB3261E),
-    onError = Color.White
+    onError = Color.White,
+    errorContainer = ContenedorCoral,
+    onErrorContainer = Color(0xFF7A1F08)
 )
 
 private val EsquemaOscuro = darkColorScheme(
@@ -57,9 +74,24 @@ private val EsquemaOscuro = darkColorScheme(
     onSurface = Color(0xFFE6F4F6),
     surfaceVariant = Color(0xFF2A332F),
     onSurfaceVariant = Color(0xFFB9D2D8),
+    // En oscuro los diálogos/formularios usan el surface oscuro del tema
+    // (un punto por encima del fondo), nunca blanco puro que deslumbre.
+    surfaceBright = Color(0xFF2C3A41),
+    surfaceDim = Color(0xFF141A1E),
+    surfaceContainerLowest = Color(0xFF141A1E),
+    surfaceContainerLow = Color(0xFF1D262B),
+    surfaceContainer = Color(0xFF222E34),
+    surfaceContainerHigh = Color(0xFF26333A),
+    surfaceContainerHighest = Color(0xFF2C3A41),
+    inverseSurface = Color(0xFFE6F4F6),
+    inverseOnSurface = TextoOscuro,
+    inversePrimary = Petroleo,
     outline = Color(0xFF3D6470),
+    outlineVariant = Color(0xFF2E454E),
     error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005)
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF5C1D12),
+    onErrorContainer = ContenedorCoral
 )
 
 /** Formas muy redondeadas: tarjetas 24 dp, botones píldora. */
