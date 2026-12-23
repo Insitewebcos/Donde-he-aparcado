@@ -23,9 +23,10 @@ import org.json.JSONObject
  *             del registro ("" si no tiene coche)
  * @param cocheMarca marca del coche elegido, como texto ("" si no tiene
  *             marca o no tiene coche)
- * @param planta planta del parking ("-4".."5"; "" si no se indicó)
+ * @param planta planta del parking ("-10".."+10", "0" planta baja y
+ *             valores antiguos sin signo como "2"; "" si no se indicó)
  * @param plaza número de plaza del parking ("" si no se indicó)
- * @param limite hora límite de zona azul/verde en milisegundos epoch
+ * @param limite hora límite de zona azul/verde/naranja en milisegundos epoch
  *               (0 si no hay recordatorio)
  */
 data class Spot(

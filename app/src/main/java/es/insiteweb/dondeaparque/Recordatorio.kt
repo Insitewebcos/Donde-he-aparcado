@@ -15,7 +15,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Recordatorio de zona azul/verde: notificación local 10 minutos antes de
+ * Recordatorio de zona azul/verde/naranja: notificación local 10 minutos antes de
  * la hora límite indicada al guardar, con vibración. Sin permisos sensibles:
  * alarma inexacta (setAndAllowWhileIdle) y POST_NOTIFICATIONS pedido en
  * contexto al guardar con recordatorio; si se deniega, la app sigue igual
@@ -61,10 +61,14 @@ object Recordatorio {
         }
     }
 
-    /** Vuelve a dejar el aviso del aparcamiento actual tras un reinicio. */
+    /** Vuelve a dejar el aviso vigente más próximo tras un reinicio. */
     fun reprogramarTrasReinicio(context: Context) {
-        val actual = SpotStore.load(context).firstOrNull() ?: return
-        programar(context, actual.limite)
+        val ahora = System.currentTimeMillis()
+        val limite = SpotStore.load(context)
+            .map { it.limite }
+            .filter { it > ahora }
+            .minOrNull() ?: return
+        programar(context, limite)
     }
 
     /** Cancela el aviso pendiente (al recoger el coche o guardar otro). */
@@ -81,7 +85,7 @@ object Recordatorio {
     fun mostrar(context: Context, limite: Long) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val canal = NotificationChannel(
-                CANAL_ID, "Recordatorio de zona azul/verde",
+                CANAL_ID, "Recordatorio de zona azul/verde/naranja",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Aviso 10 minutos antes de que acabe el tiempo de aparcamiento"
@@ -102,10 +106,10 @@ object Recordatorio {
         val notificacion = NotificationCompat.Builder(context, CANAL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_map)
             .setContentTitle("Te quedan $MINUTOS_ANTES minutos de aparcamiento")
-            .setContentText("La zona azul/verde acaba a las $hora. Vuelve a por el coche o renueva el tique.")
+            .setContentText("La zona azul/verde/naranja acaba a las $hora. Vuelve a por el coche o renueva el tique.")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "La zona azul/verde acaba a las $hora. " +
+                    "La zona azul/verde/naranja acaba a las $hora. " +
                         "Vuelve a por el coche o renueva el tique para evitar la multa."
                 )
             )
