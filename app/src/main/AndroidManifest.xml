@@ -96,10 +96,12 @@
                 android:value="false" />
         </service>
 
-        <!-- Aviso del recordatorio de zona azul/verde; también reprograma tras reiniciar. -->
+        <!-- Aviso del recordatorio de zona azul/verde; también reprograma tras reiniciar.
+             No exportado: BOOT_COMPLETED es del sistema y llega igual, y la
+             alarma es un PendingIntent explícito de la propia app. -->
         <receiver
             android:name=".RecordatorioReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>

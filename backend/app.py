@@ -45,6 +45,7 @@ import os
 import re
 import secrets
 import sqlite3
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -208,12 +209,47 @@ def photo_path(spot_id):
     return os.path.join(PHOTOS_DIR, f"{spot_id}.jpg")
 
 
+def store_photo(spot_id, body):
+    """Guarda la foto de forma atómica: temporal en el mismo directorio
+    y os.replace, para que un corte a mitad de escritura no deje un JPEG
+    truncado en la ruta definitiva (ni pise la foto anterior si la había).
+    """
+    destino = photo_path(spot_id)
+    fd, temporal = tempfile.mkstemp(dir=PHOTOS_DIR, prefix=".tmp-", suffix=".jpg")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(body)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temporal, destino)
+    except BaseException:
+        try:
+            os.unlink(temporal)
+        except OSError:
+            pass
+        raise
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     # -- utilidades -----------------------------------------------------
     def log_message(self, *args):  # sin logs ruidosos
         pass
+
+    def _content_length(self):
+        """Content-Length como int, o None si no es numérico (petición mala).
+
+        Sin esto, un Content-Length no numérico lanzaba ValueError sin
+        capturar y tumbaba el hilo de la petición en vez de dar un 400.
+        """
+        raw = self.headers.get("Content-Length")
+        if raw is None:
+            return 0
+        try:
+            return int(raw.strip())
+        except (ValueError, AttributeError):
+            return None
 
     def _discard_unread_body(self):
         # HTTP/1.1 reutiliza la conexión: si una ruta responde sin leer el
@@ -223,10 +259,11 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self, "_body_done", True):
             return
         self._body_done = True
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = 0
+        length = self._content_length()
+        if length is None or length < 0:
+            # No se sabe cuánto cuerpo queda: no reutilizar la conexión.
+            self.close_connection = True
+            return
         if length <= 0:
             return
         if length > MAX_PHOTO_BYTES:
@@ -257,8 +294,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def read_json(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > MAX_BODY_BYTES:
+        length = self._content_length()
+        if length is None or length <= 0 or length > MAX_BODY_BYTES:
+            # None -> la ruta responde 400; el cuerpo no leído se descarta
+            # (o se cierra la conexión si el Content-Length era inválido).
             return None
         self._body_done = True
         try:
@@ -267,8 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def read_raw(self, max_bytes):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > max_bytes:
+        length = self._content_length()
+        if length is None or length <= 0 or length > max_bytes:
             return None
         self._body_done = True
         try:
@@ -417,8 +456,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"error": "jpeg body required (max 5 MB)"})
                 return
             try:
-                with open(photo_path(spot_id), "wb") as fh:
-                    fh.write(body)
+                store_photo(spot_id, body)
             except OSError:
                 self.send_json(500, {"error": "could not store photo"})
                 return

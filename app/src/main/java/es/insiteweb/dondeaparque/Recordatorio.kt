@@ -126,12 +126,16 @@ object Recordatorio {
     }
 }
 
-/** Receptor de la alarma del recordatorio. */
+/**
+ * Receptor de la alarma del recordatorio. No exportado en el manifiesto:
+ * solo lo disparan el sistema (BOOT_COMPLETED) y el PendingIntent de
+ * alarma de la propia app (ACTION_AVISO); cualquier otra acción se ignora.
+ */
 class RecordatorioReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> Recordatorio.reprogramarTrasReinicio(context)
-            ACTION_AVISO, null ->
+            ACTION_AVISO ->
                 Recordatorio.mostrar(context, intent.getLongExtra(EXTRA_LIMITE, 0L))
         }
     }

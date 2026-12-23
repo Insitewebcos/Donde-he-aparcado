@@ -3,9 +3,13 @@ package es.insiteweb.dondeaparque
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 
 /**
  * Fotos de los aparcamientos: ficheros JPEG en el almacenamiento privado
@@ -76,32 +80,111 @@ object PhotoStore {
         }
     }
 
-    /** Decodifica unos bytes JPEG muestreando para que el lado mayor no supere [maxDim]. */
+    /**
+     * Decodifica unos bytes JPEG muestreando para que el lado mayor no
+     * supere [maxDim], aplicando la orientación EXIF si la trae. Las
+     * fotos ya guardadas/subidas por la app no llevan EXIF (Bitmap.compress
+     * no lo escribe), así que no se giran dos veces.
+     */
     fun decodificar(bytes: ByteArray, maxDim: Int = MAX_LADO): Bitmap? {
         val opciones = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opciones)
         opciones.inSampleSize = factorMuestreo(opciones.outWidth, opciones.outHeight, maxDim)
         opciones.inJustDecodeBounds = false
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opciones)
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opciones)
+            ?: return null
+        val orientacion = try {
+            ExifInterface(ByteArrayInputStream(bytes))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } catch (e: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        return aplicarOrientacion(bitmap, orientacion)
     }
 
-    /** Decodifica una foto elegida de la galería (Uri de contenido). */
+    /**
+     * Decodifica una foto elegida de la galería (Uri de contenido) sin
+     * cargar el fichero entero en memoria: bounds + muestreo desde el
+     * stream (se abre de nuevo para cada pasada) y orientación EXIF.
+     */
     fun decodificarUri(context: Context, uri: Uri, maxDim: Int = MAX_LADO): Bitmap? {
         return try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return null
-            decodificar(bytes, maxDim)
+            decodificarStream(
+                abrir = { context.contentResolver.openInputStream(uri) },
+                maxDim = maxDim
+            )
         } catch (e: Exception) {
             null
         }
     }
 
+    /** Igual que [decodificarUri] pero desde un fichero (foto de cámara o guardada). */
     fun decodificarArchivo(file: File, maxDim: Int): Bitmap? {
         if (!file.exists()) return null
         return try {
-            decodificar(file.readBytes(), maxDim)
+            val opciones = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opciones)
+            opciones.inSampleSize =
+                factorMuestreo(opciones.outWidth, opciones.outHeight, maxDim)
+            opciones.inJustDecodeBounds = false
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, opciones)
+                ?: return null
+            val orientacion = try {
+                ExifInterface(file.absolutePath)
+                    .getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                    )
+            } catch (e: Exception) {
+                ExifInterface.ORIENTATION_NORMAL
+            }
+            aplicarOrientacion(bitmap, orientacion)
         } catch (e: Exception) {
             null
+        }
+    }
+
+    private fun decodificarStream(abrir: () -> InputStream?, maxDim: Int): Bitmap? {
+        val opciones = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        abrir()?.use { BitmapFactory.decodeStream(it, null, opciones) } ?: return null
+        opciones.inSampleSize = factorMuestreo(opciones.outWidth, opciones.outHeight, maxDim)
+        opciones.inJustDecodeBounds = false
+        val bitmap = abrir()?.use { BitmapFactory.decodeStream(it, null, opciones) }
+            ?: return null
+        val orientacion = try {
+            abrir()?.use {
+                ExifInterface(it).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (e: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        return aplicarOrientacion(bitmap, orientacion)
+    }
+
+    /** Gira/voltea [bitmap] según la orientación EXIF; si es normal, lo devuelve tal cual. */
+    private fun aplicarOrientacion(bitmap: Bitmap, orientacion: Int): Bitmap {
+        val matriz = Matrix()
+        when (orientacion) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matriz.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matriz.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matriz.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matriz.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matriz.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matriz.postRotate(90f); matriz.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matriz.postRotate(270f); matriz.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return try {
+            val girado = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matriz, true)
+            if (girado !== bitmap) bitmap.recycle()
+            girado
+        } catch (e: Exception) {
+            bitmap
         }
     }
 
@@ -119,13 +202,14 @@ object PhotoStore {
         val bytes = GroupApi.downloadPhoto(url).getOrNull() ?: return null
         return try {
             cache.writeBytes(bytes)
-            decodificar(bytes, 1024)
+            decodificarArchivo(cache, 1024) ?: decodificar(bytes, 1024)
         } catch (e: Exception) {
             decodificar(bytes, 1024)
         }
     }
 
     private fun factorMuestreo(ancho: Int, alto: Int, maxDim: Int): Int {
+        if (maxDim <= 0) return 1
         var factor = 1
         val mayor = maxOf(ancho, alto)
         while (mayor / factor > maxDim) factor *= 2

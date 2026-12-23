@@ -60,6 +60,17 @@ object AutoGuardadoStore {
         prefs(context).edit().putString("nfc_etiqueta", id).apply()
 
     /**
+     * Vehículo vinculado al guardado automático (Bluetooth/NFC): id del
+     * coche (del grupo si hay grupo, si no local) con el que se guarda.
+     * 0 = sin vincular: se usa el primero de la lista, como antes.
+     */
+    fun vehiculoVinculadoId(context: Context): Long =
+        prefs(context).getLong("vehiculo_vinculado_id", 0L)
+
+    fun setVehiculoVinculadoId(context: Context, id: Long) =
+        prefs(context).edit().putLong("vehiculo_vinculado_id", id).apply()
+
+    /**
      * Prioridad: un origen solo guarda si no hay aparcamiento reciente
      * (últimas 24 h) de prioridad igual o mayor. Manual bloquea a NFC y
      * Bluetooth; NFC bloquea a Bluetooth.
@@ -88,11 +99,15 @@ object AutoGuardadoStore {
             return
         }
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val inicio = System.currentTimeMillis()
+        val handler = Handler(Looper.getMainLooper())
         var terminado = false
         lateinit var listener: LocationListener
+        lateinit var timeout: Runnable
         fun terminar(ubicacion: Location?) {
             if (terminado) return
             terminado = true
+            handler.removeCallbacks(timeout)
             try {
                 lm.removeUpdates(listener)
             } catch (_: Exception) {
@@ -101,31 +116,74 @@ object AutoGuardadoStore {
                 alTerminar(false)
                 return
             }
-            val grupo = GroupStore.load(context)
-            val coche = (grupo?.let { GroupCarStore.loadCache(context, it.code) }
-                ?: CarStore.load(context)).firstOrNull()
-            val spot = Spot(
-                id = System.currentTimeMillis(),
-                latitud = ubicacion.latitude,
-                longitud = ubicacion.longitude,
-                fechaHora = System.currentTimeMillis(),
-                nota = when (origen) {
-                    OrigenGuardado.NFC -> "Guardado con pegatina NFC"
-                    OrigenGuardado.BLUETOOTH -> "Guardado al desconectar el Bluetooth"
-                    else -> ""
-                },
-                cocheId = coche?.id ?: 0,
-                cocheNombre = coche?.nombre ?: "",
-                cocheMarca = coche?.marca ?: "",
-                cocheTipo = coche?.tipo?.clave ?: "coche",
-                origen = origen
-            )
-            SpotStore.add(context, spot)
-            notificar(context, origen)
-            alTerminar(true)
+            // Geocodificar, guardar y subir al grupo en segundo plano:
+            // direccionDe() y GroupApi bloquean y no pueden ir en el hilo
+            // principal ni agotar el margen de goAsync (~10 s).
+            val appContext = context.applicationContext
+            Thread {
+                val direccion = direccionConTimeout(
+                    appContext, ubicacion.latitude, ubicacion.longitude,
+                    // Lo que quede de margen tras esperar la ubicación,
+                    // dejando sitio para guardar en local y avisar.
+                    maxMs = (9_000L - (System.currentTimeMillis() - inicio))
+                        .coerceIn(0L, 3_000L)
+                )
+                if (!puedeGuardar(appContext, origen)) {
+                    alTerminar(false)
+                    return@Thread
+                }
+                val grupo = GroupStore.load(appContext)
+                val coches = grupo?.let { GroupCarStore.loadCache(appContext, it.code) }
+                    ?: CarStore.load(appContext)
+                val vinculadoId = vehiculoVinculadoId(appContext)
+                val coche = coches.firstOrNull { it.id == vinculadoId && vinculadoId != 0L }
+                    ?: coches.firstOrNull()
+                val spot = Spot(
+                    id = System.currentTimeMillis(),
+                    latitud = ubicacion.latitude,
+                    longitud = ubicacion.longitude,
+                    fechaHora = System.currentTimeMillis(),
+                    nota = when (origen) {
+                        OrigenGuardado.NFC -> "Guardado con pegatina NFC"
+                        OrigenGuardado.BLUETOOTH -> "Guardado al desconectar el Bluetooth"
+                        else -> ""
+                    },
+                    direccion = direccion,
+                    cocheId = coche?.id ?: 0,
+                    cocheNombre = coche?.nombre ?: "",
+                    cocheMarca = coche?.marca ?: "",
+                    cocheTipo = coche?.tipo?.clave ?: "coche",
+                    origen = origen
+                )
+                SpotStore.add(appContext, spot)
+                notificar(appContext, origen)
+                // En local ya está guardado: se puede cerrar goAsync. La
+                // subida al grupo sigue en este hilo; si el proceso muere
+                // antes, MainActivity la reintenta al actualizar el grupo
+                // (mismo lat/lng/fechaHora = ya subido, sin duplicar).
+                alTerminar(true)
+                if (grupo != null) {
+                    // Sin planta ni plaza en el guardado automático: la nota
+                    // del grupo es la misma nota, como en notaParaGrupo().
+                    GroupApi.uploadSpot(
+                        grupo.code,
+                        GroupSpot(
+                            name = grupo.name,
+                            latitud = spot.latitud,
+                            longitud = spot.longitud,
+                            fechaHora = spot.fechaHora,
+                            nota = spot.nota,
+                            direccion = spot.direccion,
+                            cocheNombre = spot.cocheNombre,
+                            cocheMarca = spot.cocheMarca,
+                            cocheTipo = spot.cocheTipo
+                        )
+                    )
+                }
+            }.start()
         }
         listener = LocationListener { terminar(it) }
-        Handler(Looper.getMainLooper()).postDelayed({
+        timeout = Runnable {
             val conocida = try {
                 lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
@@ -133,7 +191,9 @@ object AutoGuardadoStore {
                 null
             }
             terminar(conocida)
-        }, 15_000L)
+        }
+        // 8 s: goAsync da ~10 s y aún queda geocodificar/guardar.
+        handler.postDelayed(timeout, 8_000L)
         try {
             for (proveedor in listOf(
                 LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER
@@ -145,6 +205,32 @@ object AutoGuardadoStore {
         } catch (_: Exception) {
             terminar(null)
         }
+    }
+
+    /**
+     * Dirección con [direccionDe] (bloqueante) esperando como mucho
+     * [maxMs]; si tarda más o falla, "" y se guarda igual sin dirección.
+     */
+    private fun direccionConTimeout(
+        context: Context, latitud: Double, longitud: Double, maxMs: Long
+    ): String {
+        if (maxMs <= 0L) return ""
+        var direccion = ""
+        val hilo = Thread {
+            direccion = try {
+                direccionDe(context, latitud, longitud)
+            } catch (_: Exception) {
+                ""
+            }
+        }
+        hilo.isDaemon = true
+        hilo.start()
+        try {
+            hilo.join(maxMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return if (hilo.isAlive) "" else direccion
     }
 
     private fun notificar(context: Context, origen: String) {

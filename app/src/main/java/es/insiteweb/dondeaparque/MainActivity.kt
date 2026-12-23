@@ -56,7 +56,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
@@ -73,7 +75,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -134,16 +135,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import es.insiteweb.dondeaparque.ui.theme.DegradadoPrincipal
 import es.insiteweb.dondeaparque.ui.theme.Ambar
-import es.insiteweb.dondeaparque.ui.theme.AmbarOscuro
-import es.insiteweb.dondeaparque.ui.theme.ContenedorAmbar
-import es.insiteweb.dondeaparque.ui.theme.ContenedorCoral
 import es.insiteweb.dondeaparque.ui.theme.Coral
-import es.insiteweb.dondeaparque.ui.theme.CoralOscuro
 import es.insiteweb.dondeaparque.ui.theme.Petroleo
 import es.insiteweb.dondeaparque.ui.theme.PetroleoOscuro
 import es.insiteweb.dondeaparque.ui.theme.Turquesa
 import es.insiteweb.dondeaparque.ui.theme.Verde
-import es.insiteweb.dondeaparque.ui.theme.VerdeClaro
 import es.insiteweb.dondeaparque.ui.theme.DondeAparqueTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -191,6 +187,13 @@ class MainActivity : ComponentActivity() {
     }
     // Evita dos sincronizaciones de coches a la vez (cola + descarga).
     private var sincronizandoCoches = false
+    // Serializa subidas/refrescos del grupo para no duplicar aparcamientos.
+    private val lockGrupo = Any()
+    @Volatile private var sincronizandoGrupo = false
+    @Volatile private var refrescoGrupoPendiente = false
+    // Aviso inmediato esperando el permiso de notificaciones.
+    private var limitePendientePermiso = 0L
+    private var vehiculoVinculadoId by mutableStateOf(0L)
 
     // Estado de la pantalla (lo lee y lo actualiza la UI de Compose).
     private var spots by mutableStateOf<List<Spot>>(emptyList())
@@ -206,6 +209,11 @@ class MainActivity : ComponentActivity() {
         get() = notificaciones.firstOrNull()
         set(valor) {
             if (!valor.isNullOrBlank() && notificaciones.firstOrNull() != valor) {
+                // Al recortar a 30, las leídas se desplazan igual para que
+                // el contador de no leídas no se congele.
+                if (notificaciones.size >= 30) {
+                    notificacionesLeidas = (notificacionesLeidas - 1).coerceAtLeast(0)
+                }
                 notificaciones = (listOf(valor) + notificaciones).take(30)
             }
         }
@@ -258,7 +266,6 @@ class MainActivity : ComponentActivity() {
     private var dialogoAvisoBluetooth by mutableStateOf(false)
     private var estadoAutoGuardado by mutableStateOf("")
     private var dispositivosBluetooth by mutableStateOf<List<Pair<String, String>>>(emptyList())
-    private var menuAbierto by mutableStateOf(false)
 
     /** Pide el permiso de ubicación cuando hace falta. */
     private val permisoLauncher = registerForActivityResult(
@@ -282,6 +289,8 @@ class MainActivity : ComponentActivity() {
             resultado[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             tienePermiso()
         if (!ubicacionOk) {
+            btActivo = false
+            AutoGuardadoStore.setBtActivo(this, false)
             estadoAutoGuardado = "Sin permiso de ubicación no puede funcionar el guardado automático."
             return@registerForActivityResult
         }
@@ -299,6 +308,10 @@ class MainActivity : ComponentActivity() {
     private val permisoFondoLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { concedido ->
+        if (!concedido) {
+            btActivo = false
+            AutoGuardadoStore.setBtActivo(this, false)
+        }
         estadoAutoGuardado = if (concedido) {
             "Guardado automático listo. Elige el Bluetooth de tu coche."
         } else {
@@ -422,7 +435,14 @@ class MainActivity : ComponentActivity() {
     private val permisoNotificacionesLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { concedido ->
+        if (concedido && limitePendientePermiso > System.currentTimeMillis()) {
+            val limite = limitePendientePermiso
+            limitePendientePermiso = 0L
+            Recordatorio.mostrar(this, limite)
+            reprogramarAvisoVigente(spots)
+        }
         if (!concedido) {
+            limitePendientePermiso = 0L
             mensaje = "Sin permiso de notificaciones no te podré avisar " +
                 "antes de que acabe la zona azul/verde/naranja. El aparcamiento " +
                 "queda guardado igual."
@@ -461,6 +481,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Si Android recreó la Activity con la cámara abierta, se recupera
+        // el fichero temporal de la foto en curso.
+        savedInstanceState?.getString("foto_camara")?.let { fotoCamaraArchivo = File(it) }
+        vehiculoVinculadoId = AutoGuardadoStore.vehiculoVinculadoId(this)
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         temaApp = AjustesStore.tema(this)
         unidades = AjustesStore.unidades(this)
@@ -493,6 +517,11 @@ class MainActivity : ComponentActivity() {
         consumirPegatinaNfc(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        fotoCamaraArchivo?.let { outState.putString("foto_camara", it.absolutePath) }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -508,6 +537,20 @@ class MainActivity : ComponentActivity() {
     private fun consumirPegatinaNfc(intent: Intent?) {
         if (intent?.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return
         if (!AutoGuardadoStore.nfcActivo(this)) return
+        // Solo dispara la pegatina registrada: otra pegatina con nuestro
+        // formato no debe guardar nada.
+        val tag: Tag? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG)
+        }
+        val idTag = tag?.id?.joinToString("") { "%02X".format(it) } ?: ""
+        val registrada = AutoGuardadoStore.nfcEtiqueta(this)
+        if (registrada.isBlank() || idTag != registrada) {
+            mensaje = "Esa no es la pegatina NFC configurada. No se ha guardado nada."
+            return
+        }
         pantalla = Pantalla.INICIO
         AutoGuardadoStore.guardarAutomatico(this, OrigenGuardado.NFC) { guardado ->
             runOnUiThread {
@@ -666,7 +709,7 @@ class MainActivity : ComponentActivity() {
     private fun spotSeleccionado(): Spot? {
         val activos = aparcamientosActivos()
         return activos.firstOrNull { it.id == seleccionadoId }
-            ?: activos.singleOrNull()
+            ?: activos.firstOrNull()
     }
 
     @SuppressLint("MissingPermission") // permiso comprobado con tienePermiso()/SecurityException capturada
@@ -1032,6 +1075,7 @@ class MainActivity : ComponentActivity() {
             // Si estamos en un grupo, subirlo también al grupo (en local ya está guardado).
             val membership = grupo
             if (membership != null) {
+              synchronized(lockGrupo) {
                 val subido = GroupApi.uploadSpot(
                     membership.code,
                     GroupSpot(
@@ -1068,6 +1112,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+              }
                 // Siempre refrescar: si la subida falló a medias, igual hay datos nuevos.
                 actualizarGrupo(mostrarCarga = false)
             }
@@ -1095,18 +1140,37 @@ class MainActivity : ComponentActivity() {
      */
     private fun reprogramarAvisoVigente(lista: List<Spot>, limiteRecienPuesto: Long = 0L) {
         val ahora = System.currentTimeMillis()
-        val limite = lista.map { it.limite }.filter { it > ahora }.minOrNull()
-        if (limite == null) {
-            Recordatorio.cancelar(this)
-        } else if (limite == limiteRecienPuesto ||
-            limite - ahora > Recordatorio.MINUTOS_ANTES * 60_000L
-        ) {
-            Recordatorio.programar(this, limite)
-        } else {
-            // En ventana de aviso sin ser el recién puesto: ya saltó o
-            // saltará; se cancela cualquier alarma anterior ya vencida.
-            Recordatorio.cancelar(this)
+        val ventana = Recordatorio.MINUTOS_ANTES * 60_000L
+        var mostradoInmediato = false
+        // Del más próximo al más lejano: el primero con margen queda
+        // programado; uno en ventana de aviso no cancela el del otro coche.
+        for (limite in lista.map { it.limite }.filter { it > ahora }.sorted()) {
+            when {
+                limite - ahora > ventana -> {
+                    Recordatorio.programar(this, limite)
+                    return
+                }
+                limite == limiteRecienPuesto -> {
+                    // Recién puesto y ya en ventana: aviso al momento, salvo
+                    // que falte el permiso (se muestra al concederlo).
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            this, Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        limitePendientePermiso = limite
+                    } else {
+                        Recordatorio.mostrar(this, limite)
+                        mostradoInmediato = true
+                    }
+                }
+                // En ventana sin ser el recién puesto: su aviso ya saltó o
+                // está pendiente; se sigue con el siguiente coche.
+            }
         }
+        // Sin ningún aviso futuro con margen: cancelar la alarma anterior,
+        // pero no la notificación que se acaba de mostrar.
+        if (!mostradoInmediato) Recordatorio.cancelar(this)
     }
 
     /** Edita o elimina (nuevoLimite = 0) el aviso de un aparcamiento. */
@@ -1158,8 +1222,16 @@ class MainActivity : ComponentActivity() {
      */
     private fun actualizarGrupo(mostrarCarga: Boolean = true) {
         val membership = grupo ?: return
+        if (sincronizandoGrupo) {
+            // Ya hay un refresco en marcha: se repite una vez al acabar,
+            // sin solapar subidas que dupliquen aparcamientos.
+            refrescoGrupoPendiente = true
+            return
+        }
+        sincronizandoGrupo = true
         if (mostrarCarga) cargandoGrupo = true
         Thread {
+          synchronized(lockGrupo) {
             val resultado = GroupApi.fetchSpots(membership.code)
             var subidos = 0
             var fotosSubidas = 0
@@ -1237,6 +1309,12 @@ class MainActivity : ComponentActivity() {
                         mensaje = "No se pudieron cargar los aparcamientos del " +
                             "grupo. Tus aparcamientos locales siguen intactos."
                     }
+            }
+          }
+            sincronizandoGrupo = false
+            if (refrescoGrupoPendiente) {
+                refrescoGrupoPendiente = false
+                actualizarGrupo(mostrarCarga = false)
             }
         }.start()
     }
@@ -1513,6 +1591,7 @@ class MainActivity : ComponentActivity() {
                 id = -(ahora + i),
                 nombre = personal.nombre,
                 marca = personal.marca,
+                tipo = personal.tipo,
                 creadoPor = pregunta.membership.name,
                 pendiente = true
             )
@@ -1526,7 +1605,7 @@ class MainActivity : ComponentActivity() {
         for (temporal in temporales) {
             GroupCarStore.enqueue(
                 this, pregunta.membership.code,
-                PendingCarOp("create", temporal.id, temporal.nombre, temporal.marca)
+                PendingCarOp("create", temporal.id, temporal.nombre, temporal.marca, temporal.tipo.clave)
             )
         }
         mensaje = when {
@@ -1658,7 +1737,7 @@ class MainActivity : ComponentActivity() {
             val copia = GroupCarStore.loadCache(this, membership.code)
                 .filter { it.nombre.lowercase() !in nombresPersonales }
                 .mapIndexed { i, coche ->
-                    Car(id = ahora + i, nombre = coche.nombre, marca = coche.marca)
+                    Car(id = ahora + i, nombre = coche.nombre, marca = coche.marca, tipo = coche.tipo)
                 }
             val mezclados = (personales + copia)
                 .sortedBy { it.nombre.lowercase() }
@@ -1686,8 +1765,8 @@ class MainActivity : ComponentActivity() {
     /** Comparte el código del grupo con otras apps (WhatsApp, correo…). */
     private fun compartirCodigoGrupo() {
         val membership = grupo ?: return
-        val texto = "Únete a mi grupo de «Dónde aparqué» con el código ${membership.code}: " +
-            "en la app, abre el menú de arriba a la derecha, «Grupo», «Unirse a un grupo» " +
+        val texto = "Únete a mi grupo de «¿Dónde he aparcado?» con el código ${membership.code}: " +
+            "en la app, abre la pestaña «Grupo», «Unirse a un grupo» " +
             "y escribe este código."
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -1766,21 +1845,24 @@ class MainActivity : ComponentActivity() {
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                when (pantalla) {
-                                    Pantalla.INICIO -> IconoParking
-                                    Pantalla.COCHES -> IconoCoche
-                                    Pantalla.GRUPO -> IconoGrupo
-                                    Pantalla.HISTORIAL -> IconoHistorial
-                                    Pantalla.AJUSTES -> Icons.Filled.Settings
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    IconoParking,
+                                    contentDescription = null,
+                                    tint = Petroleo,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 when (pantalla) {
-                                    Pantalla.INICIO -> "Dónde aparqué"
+                                    Pantalla.INICIO -> "¿Dónde he aparcado?"
                                     Pantalla.COCHES -> "Mis vehículos"
                                     Pantalla.GRUPO -> "Grupo"
                                     Pantalla.HISTORIAL -> "Historial"
@@ -1826,60 +1908,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        IconButton(onClick = { menuAbierto = true }) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Menú")
-                        }
-                        DropdownMenu(
-                            expanded = menuAbierto,
-                            onDismissRequest = { menuAbierto = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Inicio") },
-                                leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                onClick = {
-                                    menuAbierto = false
-                                    pantalla = Pantalla.INICIO
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Mis vehículos") },
-                                leadingIcon = {
-                                    Icon(IconoCoche, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuAbierto = false
-                                    pantalla = Pantalla.COCHES
-                                    // Al abrir «Mis coches», lista del grupo al día.
-                                    if (grupo != null) sincronizarCochesGrupo()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Grupo") },
-                                leadingIcon = { Icon(IconoGrupo, contentDescription = null) },
-                                onClick = {
-                                    menuAbierto = false
-                                    pantalla = Pantalla.GRUPO
-                                    if (grupo != null) actualizarGrupo()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Historial") },
-                                leadingIcon = { Icon(IconoHistorial, contentDescription = null) },
-                                onClick = {
-                                    menuAbierto = false
-                                    pantalla = Pantalla.HISTORIAL
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Ajustes") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Settings, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuAbierto = false
-                                    pantalla = Pantalla.AJUSTES
-                                }
-                            )
+                        if (pantalla != Pantalla.AJUSTES) {
+                            IconButton(onClick = { pantalla = Pantalla.AJUSTES }) {
+                                Icon(Icons.Filled.Settings, contentDescription = "Ajustes")
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -1939,7 +1971,7 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
                                             .background(
-                                                if (seleccionado) ContenedorAmbar
+                                                if (seleccionado) MaterialTheme.colorScheme.tertiaryContainer
                                                 else Color.Transparent
                                             )
                                             .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1948,14 +1980,14 @@ class MainActivity : ComponentActivity() {
                                         Icon(
                                             icono,
                                             contentDescription = etiqueta,
-                                            tint = if (seleccionado) CoralOscuro
+                                            tint = if (seleccionado) MaterialTheme.colorScheme.onErrorContainer
                                             else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Text(
                                         etiqueta,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (seleccionado) CoralOscuro
+                                        color = if (seleccionado) MaterialTheme.colorScheme.onErrorContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1, softWrap = false
                                     )
@@ -1997,102 +2029,160 @@ class MainActivity : ComponentActivity() {
                             "Guardar",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = CoralOscuro,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1, softWrap = false
                         )
                     }
                 }
             }
         ) { padding ->
+          // En tablet el contenido se centra con ancho máximo legible.
+          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             when (pantalla) {
                 Pantalla.INICIO -> Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .widthIn(max = 760.dp)
                         .padding(padding)
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Top
                 ) {
                     if (activos.isEmpty()) {
-                        Text(
-                            "Ningún aparcamiento guardado",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        // Lista compacta: último aparcamiento activo de cada vehículo.
-                        Text(
-                            "Vehículos aparcados",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        for (activo in activos) {
-                            val elegido = activo.id == actual?.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        if (elegido) VerdeClaro
-                                        else MaterialTheme.colorScheme.surface
-                                    )
-                                    .border(
-                                        width = if (elegido) 2.dp else 1.dp,
-                                        color = if (elegido) Verde
-                                        else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
-                                    .clickable {
-                                        seleccionadoId = activo.id
-                                        distanciaMetrosActual = null
-                                        rumboActual = null
-                                        rumboGradosActual = null
-                                        haLlegado = false
-                                        llegadaVibrada = false
-                                        actualizarDistanciaConocida()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        // Estado vacío cuidado con CTA (captura de Marcos).
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(28.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(
-                                    iconoVehiculo(TipoVehiculo.desdeClave(activo.cocheTipo)),
-                                    contentDescription = null,
-                                    tint = if (elegido) Verde else Petroleo,
-                                    modifier = Modifier.size(22.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(84.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        IconoParking,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                Text(
+                                    "Aún no has aparcado",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "Cuando dejes el coche, pulsa el botón naranja " +
+                                        "Guardar para recordar el sitio, la planta " +
+                                        "y el aviso de zona.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(20.dp))
+                                BotonPrincipal(
+                                    texto = "Guardar mi primer aparcamiento",
+                                    icono = IconoParking,
+                                    onClick = { guardarAparcamiento() },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    } else {
+                        // Chips horizontales de vehículos aparcados + Nuevo.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (activo in activos) {
+                                val elegido = activo.id == actual?.id
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (elegido) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            }
+                                        )
+                                        .border(
+                                            width = if (elegido) 2.dp else 1.dp,
+                                            color = if (elegido) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                            shape = RoundedCornerShape(50)
+                                        )
+                                        .clickable {
+                                            seleccionadoId = activo.id
+                                            distanciaMetrosActual = null
+                                            rumboActual = null
+                                            rumboGradosActual = null
+                                            haLlegado = false
+                                            llegadaVibrada = false
+                                            actualizarDistanciaConocida()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        iconoVehiculo(TipoVehiculo.desdeClave(activo.cocheTipo)),
+                                        contentDescription = null,
+                                        tint = if (elegido) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else Petroleo,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         textoCoche(activo.cocheNombre, activo.cocheMarca)
                                             .ifBlank { "Vehículo" },
-                                        style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (elegido) Color(0xFF0C4A2E)
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        tituloSpot(activo),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        color = if (elegido) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1, softWrap = false
                                     )
                                 }
-                                if (activo.foto.isNotBlank()) {
-                                    Icon(
-                                        IconoCamara,
-                                        contentDescription = "Tiene foto",
-                                        tint = Petroleo,
-                                        modifier = Modifier.size(18.dp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(50)
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                }
+                                    .clickable { dialogoCoches = true }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = Petroleo,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    tiempoTranscurrido(activo.fechaHora, ahora),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    "Nuevo",
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1, softWrap = false
                                 )
                             }
@@ -2149,68 +2239,79 @@ class MainActivity : ComponentActivity() {
                                         Icon(
                                             Icons.Filled.Delete,
                                             contentDescription = "Eliminar aparcamiento",
-                                            tint = CoralOscuro
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
                                         )
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                // Brújula y distancia compactas, sin bloque héroe.
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val azimut = recordarAzimut()
-                                    Box(
+                                // Héroe brújula compacto (captura de Marcos).
+                                HeroeDistancia(
+                                    metros = distanciaMetrosActual,
+                                    rumbo = rumboActual,
+                                    rumboGrados = rumboGradosActual,
+                                    haLlegado = haLlegado,
+                                    unidades = unidades,
+                                    ahora = ahora,
+                                    nombreVehiculo = textoCoche(
+                                        actual.cocheNombre, actual.cocheMarca
+                                    ).ifBlank { "tu vehículo" },
+                                    onActualizar = { actualizarDistanciaFresca() }
+                                )
+                                if (actual.limite > 0L) {
+                                    Spacer(Modifier.height(12.dp))
+                                    // Barra de zona con tiempo restante y Editar.
+                                    val quedanMin = ((actual.limite - ahora) / 60_000L)
+                                    val totalMin = ((actual.limite - actual.fechaHora) / 60_000L)
+                                        .coerceAtLeast(1L)
+                                    Column(
                                         modifier = Modifier
-                                            .size(52.dp)
-                                            .clip(CircleShape)
-                                            .background(VerdeClaro),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                MaterialTheme.colorScheme.tertiaryContainer
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
                                     ) {
-                                        if (haLlegado) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
-                                                Icons.Filled.CheckCircle,
-                                                contentDescription = "Ya estás junto al vehículo",
-                                                tint = Verde,
-                                                modifier = Modifier.size(30.dp)
+                                                IconoReloj,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                        } else {
-                                            Icon(
-                                                IconoNavegacion,
-                                                contentDescription = "Flecha hacia tu vehículo",
-                                                tint = Coral,
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .rotate(
-                                                        if (azimut != null && rumboGradosActual != null) {
-                                                            rumboGradosActual!! - azimut
-                                                        } else {
-                                                            rumboGradosActual ?: 0f
-                                                        }
-                                                    )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (quedanMin > 0) {
+                                                    "Zona azul/verde/naranja · quedan " +
+                                                        if (quedanMin >= 60) {
+                                                            "${quedanMin / 60} h ${quedanMin % 60} min"
+                                                        } else "$quedanMin min"
+                                                } else "Zona azul/verde/naranja · aviso vencido",
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            TextButton(
+                                                onClick = { dialogoEditarAviso = true }
+                                            ) {
+                                                Text(
+                                                    "Editar",
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            when {
-                                                haLlegado -> "¡Aquí está tu vehículo!"
-                                                distanciaMetrosActual != null ->
-                                                    formatearDistanciaUnidades(
-                                                        distanciaMetrosActual!!, unidades
-                                                    )
-                                                else -> "Distancia sin calcular"
+                                        LinearProgressIndicator(
+                                            progress = {
+                                                (quedanMin.toFloat() / totalMin.toFloat())
+                                                    .coerceIn(0f, 1f)
                                             },
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            if (distanciaMetrosActual != null && !haLlegado) {
-                                                "${minutosAndando(distanciaMetrosActual!!)} min andando" +
-                                                    (rumboActual?.let { " · rumbo $it" } ?: "")
-                                            } else {
-                                                "Pulsa actualizar para calcular la distancia"
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            modifier = Modifier.fillMaxWidth().height(6.dp)
+                                                .clip(RoundedCornerShape(50)),
+                                            color = Ambar,
+                                            trackColor = MaterialTheme.colorScheme.surface
                                         )
                                     }
                                 }
@@ -2314,13 +2415,13 @@ class MainActivity : ComponentActivity() {
                                             Icon(
                                                 Icons.Filled.Delete,
                                                 contentDescription = null,
-                                                tint = CoralOscuro,
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(Modifier.width(6.dp))
                                             Text(
                                                 "Eliminar aviso",
-                                                color = CoralOscuro,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
                                                 maxLines = 1, softWrap = false
                                             )
                                         }
@@ -2351,8 +2452,8 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.weight(1f).height(48.dp),
                                         shape = RoundedCornerShape(50),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = ContenedorAmbar,
-                                            contentColor = AmbarOscuro
+                                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
                                     ) {
                                         Icon(IconoMapa, contentDescription = null)
@@ -2364,13 +2465,30 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.weight(1f).height(48.dp),
                                         shape = RoundedCornerShape(50),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = ContenedorCoral,
-                                            contentColor = CoralOscuro
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer
                                         )
                                     ) {
                                         Icon(Icons.Filled.Share, contentDescription = null)
                                         Spacer(Modifier.width(4.dp))
                                         Text("Compartir", fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Button(
+                                        onClick = { borrarActual() },
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = null)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "Ya lo tengo",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1, softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -2431,6 +2549,7 @@ class MainActivity : ComponentActivity() {
                 Pantalla.HISTORIAL -> ContenidoHistorial(padding, ahora)
                 Pantalla.AJUSTES -> ContenidoAjustes(padding)
             }
+          }
         }
 
         // Sección de notificaciones (campana de la cabecera).
@@ -2501,12 +2620,21 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        // Hoja inferior para elegir el coche y añadir la nota al guardar
-        // (diseño Figma: hoja blanca sobre fondo petróleo).
+        // Hoja «Guardar aparcamiento»: revelación progresiva 2×2 (capturas
+        // de Marcos) con su selector de planta y zona exactas dentro.
         if (dialogoGuardar) {
-            // Si solo hay un coche dado de alta, queda elegido por defecto.
             var cocheElegidoId by remember {
                 mutableStateOf(if (coches.size == 1) coches[0].id else 0L)
+            }
+            var panel by remember { mutableStateOf("") }
+            var direccionGuardar by remember { mutableStateOf("") }
+            LaunchedEffect(ubicacionPendiente) {
+                val ubi = ubicacionPendiente
+                if (ubi != null) {
+                    direccionGuardar = withContext(Dispatchers.IO) {
+                        direccionDe(this@MainActivity, ubi.latitude, ubi.longitude)
+                    }
+                }
             }
             val cerrarHoja = {
                 dialogoGuardar = false
@@ -2525,183 +2653,292 @@ class MainActivity : ComponentActivity() {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
-                        .padding(bottom = 20.dp)
                         .navigationBarsPadding()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Coral),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(IconoParking, contentDescription = null, tint = Color.White)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "Guardar nuevo aparcamiento",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Text(
-                        "Vehículo (obligatorio)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    if (coches.isEmpty()) {
-                        Text(
-                            "Aún no tienes ningún vehículo dado de alta. " +
-                                "Da de alta uno para poder guardar la posición."
-                        )
-                    } else {
-                        // Coches como tarjetas seleccionables (elegido en verde suave).
-                        for (coche in coches) {
-                            val elegido = cocheElegidoId == coche.id
-                            Row(
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        if (elegido) VerdeClaro
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                    .border(
-                                        width = if (elegido) 2.dp else 0.dp,
-                                        color = if (elegido) Verde else Color.Transparent,
-                                        shape = RoundedCornerShape(18.dp)
-                                    )
-                                    .clickable { cocheElegidoId = coche.id }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Coral),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    iconoVehiculo(coche.tipo),
-                                    contentDescription = coche.tipo.etiqueta,
-                                    tint = if (elegido) Verde else Petroleo
-                                )
-                                Spacer(Modifier.width(10.dp))
+                                Icon(IconoParking, contentDescription = null, tint = Color.White)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
                                 Text(
-                                    textoCoche(coche.nombre, coche.marca),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (elegido) FontWeight.Bold else FontWeight.Normal,
-                                    // Verde suave es claro también en tema oscuro: texto oscuro fijo.
-                                    color = if (elegido) Color(0xFF0C4A2E)
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
+                                    "Guardar aparcamiento",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                if (elegido) {
-                                    Icon(
-                                        Icons.Filled.CheckCircle,
-                                        contentDescription = "Coche elegido",
-                                        tint = Verde
+                                val ubi = ubicacionPendiente
+                                if (ubi != null) {
+                                    Text(
+                                        "GPS ±${ubi.accuracy.toInt()} m" +
+                                            if (direccionGuardar.isNotBlank()) {
+                                                " · $direccionGuardar"
+                                            } else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text("¿Quieres añadir una nota para encontrarlo mejor?")
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = nota,
-                        onValueChange = { nota = it },
-                        label = { Text("Nota (columna, referencia…)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Planta del parking",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SelectorPlanta(planta) { planta = it }
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = plaza,
-                        onValueChange = { plaza = it.take(12) },
-                        label = { Text("Número de plaza (opcional)") },
-                        leadingIcon = {
-                            // Insignia ámbar con la P, como en el diseño.
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Ambar),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "P",
-                                    color = Color(0xFF4A2E00),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Zona azul/verde/naranja: ¿te aviso antes de que acabe?",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SelectorAvisoZona(minutosLimite) { minutosLimite = it }
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Foto (opcional)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    fotoPendiente?.let { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Foto elegida",
-                            modifier = Modifier
-                                .size(120.dp)
-                                .clip(RoundedCornerShape(16.dp)),
-                            contentScale = ContentScale.Crop
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            "VEHÍCULO",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(onClick = { fotoPendiente = null }) {
-                            Text("Quitar foto")
+                        Spacer(Modifier.height(8.dp))
+                        if (coches.isEmpty()) {
+                            Text(
+                                "Aún no tienes ningún vehículo dado de alta. " +
+                                    "Da de alta uno para poder guardar la posición."
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                for (coche in coches) {
+                                    val elegido = cocheElegidoId == coche.id
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                if (elegido) {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                }
+                                            )
+                                            .border(
+                                                width = if (elegido) 2.dp else 0.dp,
+                                                color = if (elegido) {
+                                                    MaterialTheme.colorScheme.secondary
+                                                } else Color.Transparent,
+                                                shape = RoundedCornerShape(50)
+                                            )
+                                            .clickable { cocheElegidoId = coche.id }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            iconoVehiculo(coche.tipo),
+                                            contentDescription = coche.tipo.etiqueta,
+                                            tint = if (elegido) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else Petroleo,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            textoCoche(coche.nombre, coche.marca),
+                                            fontWeight = if (elegido) {
+                                                FontWeight.Bold
+                                            } else FontWeight.Normal,
+                                            color = if (elegido) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1, softWrap = false
+                                        )
+                                        if (elegido) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = "Vehículo elegido",
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            "DETALLES OPCIONALES (TOCA PARA ABRIR)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val fichas = listOf(
+                            Triple(
+                                "planta", "Planta / Plaza",
+                                listOfNotNull(
+                                    planta.takeIf { it.isNotBlank() }?.let { "Planta $it" },
+                                    plaza.takeIf { it.isNotBlank() }?.let { "Plaza $it" }
+                                ).joinToString(" · ").ifBlank { "Añadir" }
+                            ),
+                            Triple(
+                                "zona", "Zona azul/verde/naranja",
+                                if (minutosLimite > 0) {
+                                    if (minutosLimite >= 60) {
+                                        "${minutosLimite / 60} h ${minutosLimite % 60} min"
+                                    } else "$minutosLimite min"
+                                } else "Sin aviso"
+                            ),
+                            Triple(
+                                "foto", "Foto",
+                                if (fotoPendiente != null) "Adjunta" else "Opcional"
+                            ),
+                            Triple(
+                                "nota", "Nota",
+                                nota.ifBlank { "Opcional" }
+                            )
+                        )
+                        for (fila in fichas.chunked(2)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((clave, titulo, resumen) in fila) {
+                                    val abierta = panel == clave
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .border(
+                                                width = if (abierta) 2.dp else 1.dp,
+                                                color = if (abierta) Petroleo
+                                                else MaterialTheme.colorScheme.outlineVariant,
+                                                shape = RoundedCornerShape(18.dp)
+                                            )
+                                            .clickable {
+                                                panel = if (abierta) "" else clave
+                                            }
+                                            .padding(12.dp)
+                                    ) {
+                                        Text(
+                                            titulo,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            resumen,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        if (panel.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(14.dp)
+                            ) {
+                                when (panel) {
+                                    "planta" -> {
+                                        Text(
+                                            "Planta del parking",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        SelectorPlanta(planta) { planta = it }
+                                        Spacer(Modifier.height(12.dp))
+                                        OutlinedTextField(
+                                            value = plaza,
+                                            onValueChange = { plaza = it.take(12) },
+                                            label = { Text("Número de plaza (opcional)") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    "zona" -> {
+                                        Text(
+                                            "Zona azul/verde/naranja: ¿te aviso antes de que acabe?",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        SelectorAvisoZona(minutosLimite) {
+                                            minutosLimite = it
+                                        }
+                                    }
+                                    "foto" -> {
+                                        fotoPendiente?.let { bmp ->
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = "Foto elegida",
+                                                modifier = Modifier
+                                                    .size(120.dp)
+                                                    .clip(RoundedCornerShape(16.dp)),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            TextButton(onClick = { fotoPendiente = null }) {
+                                                Text("Quitar foto")
+                                            }
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { hacerFoto() },
+                                                modifier = Modifier.weight(1f).height(48.dp),
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Icon(IconoCamara, contentDescription = null)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Cámara")
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    fotoGaleriaLauncher.launch("image/*")
+                                                },
+                                                modifier = Modifier.weight(1f).height(48.dp),
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Icon(IconoGaleria, contentDescription = null)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Galería")
+                                            }
+                                        }
+                                    }
+                                    "nota" -> {
+                                        OutlinedTextField(
+                                            value = nota,
+                                            onValueChange = { nota = it },
+                                            label = {
+                                                Text("Nota (columna, referencia…)")
+                                            },
+                                            placeholder = {
+                                                Text("Ej.: Columna azul, salida Norte…")
+                                            },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { hacerFoto() },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Icon(IconoCamara, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Hacer foto")
-                        }
-                        OutlinedButton(
-                            onClick = { fotoGaleriaLauncher.launch("image/*") },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Icon(IconoGaleria, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Galería")
-                        }
-                    }
-                    Spacer(Modifier.height(20.dp))
+                    // Pie fijo: Cancelar / Guardar aquí.
+                    Spacer(Modifier.height(12.dp))
                     if (coches.isEmpty()) {
-                        // Sin coches no se puede guardar: el botón lleva a la gestión de coches.
                         BotonPrincipal(
                             texto = "Dar de alta un vehículo",
                             icono = IconoCoche,
@@ -2725,7 +2962,7 @@ class MainActivity : ComponentActivity() {
                                 shape = RoundedCornerShape(50)
                             ) { Text("Cancelar", fontWeight = FontWeight.SemiBold) }
                             BotonPrincipal(
-                                texto = "Guardar",
+                                texto = "Guardar aquí",
                                 icono = Icons.Filled.Check,
                                 onClick = {
                                     val coche = coches.firstOrNull { it.id == cocheElegidoId }
@@ -2744,14 +2981,17 @@ class MainActivity : ComponentActivity() {
                                         if (limiteGuardado > 0L) pedirPermisoNotificaciones()
                                         val fotoGuardada = fotoPendiente
                                         cerrarHoja()
-                                        // La dirección se resuelve en segundo plano dentro de confirmarGuardado.
-                                        confirmarGuardado(notaGuardada, plantaGuardada, plazaGuardada, limiteGuardado, fotoGuardada, coche) {}
+                                        confirmarGuardado(
+                                            notaGuardada, plantaGuardada, plazaGuardada,
+                                            limiteGuardado, fotoGuardada, coche
+                                        ) {}
                                     }
                                 },
                                 modifier = Modifier.weight(1.4f)
                             )
                         }
                     }
+                    Spacer(Modifier.height(20.dp))
                 }
             }
         }
@@ -2878,7 +3118,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = {
                         cocheABorrar = null
                         borrarCoche(coche)
-                    }) { Text("Sí, ya lo tengo") }
+                    }) { Text("Sí, borrar") }
                 },
                 dismissButton = {
                     TextButton(onClick = { cocheABorrar = null }) {
@@ -3186,7 +3426,7 @@ class MainActivity : ComponentActivity() {
                             Icon(
                                 Icons.Filled.Delete,
                                 contentDescription = "Eliminar de mi vista",
-                                tint = CoralOscuro
+                                tint = MaterialTheme.colorScheme.onErrorContainer
                             )
                         }
                     }
@@ -3274,8 +3514,8 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.weight(1f).height(48.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ContenedorAmbar,
-                                contentColor = AmbarOscuro
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         ) {
                             Icon(IconoMapa, contentDescription = null)
@@ -3287,8 +3527,8 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.weight(1f).height(48.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ContenedorCoral,
-                                contentColor = CoralOscuro
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
                             )
                         ) {
                             Icon(Icons.Filled.Share, contentDescription = null)
@@ -3304,10 +3544,14 @@ class MainActivity : ComponentActivity() {
     /** Historial: aparcamientos anteriores al actual (pestaña inferior). */
     @Composable
     private fun ContenidoHistorial(padding: PaddingValues, ahora: Long) {
-        val anteriores = spots.drop(1)
+        // Anteriores = todos menos el activo de cada vehículo (con 2+
+        // vehículos, el segundo activo no es «anterior»).
+        val idsActivos = aparcamientosActivos().map { it.id }.toSet()
+        val anteriores = spots.filter { it.id !in idsActivos }
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 760.dp)
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState())
@@ -3411,6 +3655,7 @@ class MainActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 760.dp)
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState())
@@ -3500,7 +3745,7 @@ class MainActivity : ComponentActivity() {
                                 Icon(
                                     Icons.Filled.Delete,
                                     contentDescription = "Borrar vehículo",
-                                    tint = CoralOscuro
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                         }
@@ -3536,6 +3781,7 @@ class MainActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 760.dp)
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState())
@@ -3730,7 +3976,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Pasa el código a quien quieras que se una: en su móvil, " +
-                        "menú → «Grupo» → «Unirse a un grupo» y escribir este código.",
+                        "pestaña «Grupo» → «Unirse a un grupo» y escribir este código.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 // Lista completa también en esta pantalla, solo si hay aparcamientos.
@@ -3753,6 +3999,7 @@ class MainActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 760.dp)
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState())
@@ -3854,46 +4101,54 @@ class MainActivity : ComponentActivity() {
             }
 
             Spacer(Modifier.height(16.dp))
+            // Bluetooth del coche con checklist Listo/Pendiente (captura).
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        "Guardado automático",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Prioridad: manual, pegatina NFC y Bluetooth. Si ya " +
-                            "hay un aparcamiento de mayor prioridad, los " +
-                            "automáticos no guardan nada.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(Modifier.height(12.dp))
+                    val permisoSiempre = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                    val vinculado = coches.firstOrNull { it.id == vehiculoVinculadoId }
+                    val listo = permisoSiempre && btNombre.isNotBlank() && vinculado != null
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Bluetooth del coche",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (listo) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
                             Text(
-                                "Bluetooth del coche",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                if (btNombre.isBlank()) {
-                                    "Sin dispositivo elegido"
+                                if (listo) "Listo" else "Pendiente",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (listo) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
                                 } else {
-                                    "Al desconectarse de $btNombre"
-                                },
-                                style = MaterialTheme.typography.bodyMedium
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                }
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = btActivo,
                             onCheckedChange = { valor ->
                                 if (valor) {
-                                    // Aviso destacado previo (exigido por Play):
-                                    // se explica antes de pedir el permiso.
+                                    // Aviso destacado previo (exigido por Play).
                                     dialogoAvisoBluetooth = true
                                 } else {
                                     btActivo = false
@@ -3902,20 +4157,105 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
+                    Spacer(Modifier.height(10.dp))
+                    FilaChecklist(
+                        permisoSiempre,
+                        "Permiso ubicación «Siempre»",
+                        "Necesario para guardar con la app cerrada"
+                    )
+                    FilaChecklist(
+                        btNombre.isNotBlank(),
+                        "Dispositivo del coche",
+                        if (btNombre.isBlank()) {
+                            "Falta elegir el Bluetooth del coche"
+                        } else "Al desconectarse de $btNombre"
+                    )
+                    FilaChecklist(
+                        vinculado != null,
+                        "Vehículo vinculado",
+                        if (vinculado == null) {
+                            "Elige qué coche guardar automáticamente"
+                        } else textoCoche(vinculado.nombre, vinculado.marca)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
                         onClick = { elegirBluetooth() },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(50)
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Petroleo,
+                            contentColor = Color.White
+                        )
                     ) {
-                        Text("Elegir Bluetooth del coche")
+                        Text(
+                            "1. Elegir Bluetooth del coche",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(10.dp))
+                    var desplegarVinculado by remember { mutableStateOf(false) }
+                    Box(Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { desplegarVinculado = true },
+                            enabled = coches.isNotEmpty(),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().height(56.dp)
+                        ) {
+                            Text(
+                                if (vinculado != null) {
+                                    "2. Vehículo vinculado: " +
+                                        textoCoche(vinculado.nombre, vinculado.marca)
+                                } else if (coches.isEmpty()) {
+                                    "2. Vehículo vinculado: da de alta un vehículo"
+                                } else {
+                                    "2. Elegir vehículo vinculado"
+                                },
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Elegir vehículo vinculado"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = desplegarVinculado,
+                            onDismissRequest = { desplegarVinculado = false }
+                        ) {
+                            for (coche in coches) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(textoCoche(coche.nombre, coche.marca))
+                                    },
+                                    onClick = {
+                                        desplegarVinculado = false
+                                        vehiculoVinculadoId = coche.id
+                                        AutoGuardadoStore.setVehiculoVinculadoId(
+                                            this@MainActivity, coche.id
+                                        )
+                                        estadoAutoGuardado =
+                                            "Vehículo vinculado: " +
+                                                textoCoche(coche.nombre, coche.marca)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "Pegatina NFC",
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -3935,7 +4275,16 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Solo dispara el guardado si coincide el ID de la " +
+                            "pegatina registrada y respeta la prioridad " +
+                            "(Manual > NFC > Bluetooth). El vehículo guardado " +
+                            "es el vinculado de arriba.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = {
                             if (!tienePermiso()) pedirPermisosAuto()
@@ -3946,7 +4295,7 @@ class MainActivity : ComponentActivity() {
                                     "Acerca la parte trasera del móvil a la pegatina NFC y mantenla unos segundos."
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
@@ -3954,7 +4303,8 @@ class MainActivity : ComponentActivity() {
                                 "Esperando la pegatina…"
                             } else {
                                 "Configurar pegatina NFC"
-                            }
+                            },
+                            fontWeight = FontWeight.Bold
                         )
                     }
                     if (estadoAutoGuardado.isNotBlank()) {
@@ -3985,7 +4335,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.4.3",
+                            "¿Dónde he aparcado? 2.4.4",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -4133,53 +4483,6 @@ private fun InsigniaPlantaPlaza(planta: String, plaza: String) {
 }
 
 /**
- * Marcador fotográfico elegante cuando el aparcamiento no tiene foto:
- * degradado petróleo→turquesa con icono de cámara. Nada de dibujos
- * infantiles de coche (rechazado expresamente por Marcos en Figma).
- */
-@Composable
-private fun MarcadorFoto() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 10f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(listOf(PetroleoOscuro, Petroleo, Turquesa))
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        // Halo ámbar suave, como en el héroe.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = 30.dp, y = (-30).dp)
-                .size(110.dp)
-                .clip(CircleShape)
-                .background(Ambar.copy(alpha = 0.25f))
-        )
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(IconoCamara, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Foto del aparcamiento",
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-/**
  * Héroe de Inicio (diseño Figma): degradado turquesa→petróleo con halos
  * ámbar, insignia «P», brújula circular con flecha ámbar y «N», distancia
  * protagonista, minutos/rumbo y píldora con la hora de llegada.
@@ -4192,6 +4495,7 @@ private fun HeroeDistancia(
     haLlegado: Boolean,
     unidades: Unidades,
     ahora: Long,
+    nombreVehiculo: String = "tu coche",
     onActualizar: () -> Unit
 ) {
     Box(
@@ -4199,8 +4503,8 @@ private fun HeroeDistancia(
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
             .background(
-                if (haLlegado) Brush.linearGradient(listOf(Verde, Petroleo))
-                else Brush.linearGradient(listOf(Turquesa, Petroleo, PetroleoOscuro))
+                if (haLlegado) Brush.linearGradient(listOf(Color(0xFF14663F), Petroleo))
+                else Brush.linearGradient(listOf(Petroleo, Color(0xFF0E7A6B), PetroleoOscuro))
             )
     ) {
         // Halos ámbar decorativos.
@@ -4234,7 +4538,7 @@ private fun HeroeDistancia(
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "Tu coche está aquí",
+                    if (haLlegado) "¡Llegaste!" else "Tu coche está aquí",
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
@@ -4269,13 +4573,13 @@ private fun HeroeDistancia(
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(
-                            "¡Aquí está tu coche!",
+                            "¡Llegaste!",
                             color = Color.White,
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Estás a ${formatearDistanciaUnidades(metros, unidades)}",
+                            "Estás junto a tu $nombreVehiculo",
                             color = Color.White.copy(alpha = 0.95f),
                             style = MaterialTheme.typography.bodyLarge
                         )
@@ -4493,16 +4797,6 @@ private fun formatearDistanciaCorta(metros: Float): String {
 /** Minutos andando estimados a paso normal (80 m/min, mínimo 1). */
 private fun minutosAndando(metros: Float): Int =
     maxOf(1, kotlin.math.round(metros / 80f).toInt())
-
-/** Distancia en formato legible: «a 350 m de ti» o «a 1,2 km de ti». */
-private fun formatearDistancia(metros: Float): String {
-    return if (metros < 1000) {
-        "a ${metros.toInt()} m de ti"
-    } else {
-        val km = String.format(Locale("es", "ES"), "%.1f", metros / 1000)
-        "a $km km de ti"
-    }
-}
 
 /** Hora en formato HH:mm. */
 private fun formatearHora(millis: Long): String =
@@ -4728,7 +5022,7 @@ private fun BotonOpcion(
     texto: String,
     seleccionado: Boolean,
     modifier: Modifier = Modifier,
-    colorSeleccion: Color = Coral,
+    colorSeleccion: Color = Color(0xFFB23A17),
     colorTextoSeleccion: Color = Color.White,
     onClick: () -> Unit
 ) {
@@ -4928,6 +5222,50 @@ private fun SelectorAvisoZona(
     }
 }
 
+/** Fila del checklist de auto-guardado: hecho (check) o pendiente (!). */
+@Composable
+private fun FilaChecklist(hecho: Boolean, titulo: String, detalle: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(
+                    if (hecho) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.tertiaryContainer
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hecho) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = "Hecho",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Text(
+                    "!",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(titulo, fontWeight = FontWeight.SemiBold)
+            Text(
+                detalle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 /** Botón que despliega o esconde los aparcamientos del grupo. */
 @Composable
 private fun BotonVerGrupo(mostrar: Boolean, onClick: () -> Unit) {
@@ -4976,7 +5314,7 @@ private fun SelectorTipoVehiculo(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (seleccionado) VerdeClaro
+                                if (seleccionado) MaterialTheme.colorScheme.secondaryContainer
                                 else MaterialTheme.colorScheme.surfaceVariant
                             )
                             .border(
@@ -5000,7 +5338,7 @@ private fun SelectorTipoVehiculo(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = if (seleccionado) FontWeight.Bold
                             else FontWeight.Normal,
-                            color = if (seleccionado) Color(0xFF0C4A2E)
+                            color = if (seleccionado) MaterialTheme.colorScheme.onSecondaryContainer
                             else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1, softWrap = false
                         )
