@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Delete
@@ -4753,9 +4754,10 @@ private fun BotonOpcion(
 }
 
 /**
- * Selector de planta: signo − / + y número del 1 al 10 (planta -2,
- * planta +2), más «Sin planta» y planta baja (0). Los valores antiguos
- * sin signo ("2") se leen como positivos y "-4" como negativos, así que
+ * Selector de planta: «Sin planta», «Planta 0», «Planta superior» (+)
+ * o «Planta inferior» (−), y un desplegable con el número del 0 al 10.
+ * Se guarda como antes ("", "0", "+4", "-2"); los valores antiguos sin
+ * signo ("2") se leen como superiores y "-4" como inferiores, así que
  * los aparcamientos ya guardados se siguen mostrando igual.
  */
 @Composable
@@ -4766,38 +4768,67 @@ private fun SelectorPlanta(planta: String, onPlanta: (String) -> Unit) {
         numero != null && numero > 0 -> "+"
         else -> null
     }
+    var desplegado by remember { mutableStateOf(false) }
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BotonOpcion(
-                "Sin planta", planta.isEmpty(), Modifier.weight(1.6f)
+                "Sin planta", planta.isEmpty(), Modifier.weight(1f)
             ) { onPlanta("") }
-            BotonOpcion("−", signo == "-", Modifier.weight(0.7f)) {
-                onPlanta("-" + (numero?.takeIf { it > 0 } ?: 1))
-            }
-            BotonOpcion("+", signo == "+", Modifier.weight(0.7f)) {
-                onPlanta("+" + (numero?.takeIf { it > 0 } ?: 1))
-            }
-            BotonOpcion("0", planta == "0", Modifier.weight(0.7f)) {
+            BotonOpcion("Planta 0", planta == "0", Modifier.weight(1f)) {
                 onPlanta("0")
             }
         }
         Spacer(Modifier.height(8.dp))
-        for (fila in listOf(1..5, 6..10)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (n in fila) {
-                    BotonOpcion(
-                        n.toString(),
-                        numero == n && signo != null,
-                        Modifier.weight(1f)
-                    ) { onPlanta((signo ?: "-") + n) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BotonOpcion(
+                "Planta superior", signo == "+", Modifier.weight(1f)
+            ) { onPlanta("+" + (numero?.takeIf { it > 0 } ?: 1)) }
+            BotonOpcion(
+                "Planta inferior", signo == "-", Modifier.weight(1f)
+            ) { onPlanta("-" + (numero?.takeIf { it > 0 } ?: 1)) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { desplegado = true },
+                enabled = signo != null,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(56.dp)
+            ) {
+                Text(
+                    if (signo != null && numero != null) {
+                        "Número de planta: $signo$numero"
+                    } else {
+                        "Número de planta"
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Elegir número de planta"
+                )
+            }
+            DropdownMenu(
+                expanded = desplegado,
+                onDismissRequest = { desplegado = false }
+            ) {
+                for (n in 0..10) {
+                    DropdownMenuItem(
+                        text = { Text((signo ?: "") + n) },
+                        onClick = {
+                            desplegado = false
+                            // El 0 es la planta baja, sin signo.
+                            onPlanta(if (n == 0) "0" else (signo ?: "-") + n)
+                        }
+                    )
                 }
             }
-            Spacer(Modifier.height(8.dp))
         }
+        Spacer(Modifier.height(8.dp))
         Text(
             when {
                 planta.isEmpty() -> "Sin planta indicada"
-                planta == "0" -> "Planta baja (0)"
+                planta == "0" -> "Planta 0"
                 else -> "Planta $planta"
             },
             style = MaterialTheme.typography.bodySmall,
