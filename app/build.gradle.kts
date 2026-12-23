@@ -54,6 +54,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     // Actualizaciones dentro de la app desde Google Play (Ajustes).
     implementation("com.google.android.play:app-update:2.1.0")
+    // app-update arrastra fragment 1.0.0 (vía play-services-basement) y el
+    // lint de activity exige fragment >= 1.3.0: se alinea con activity 1.9.2.
+    implementation("androidx.fragment:fragment:1.8.5")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
