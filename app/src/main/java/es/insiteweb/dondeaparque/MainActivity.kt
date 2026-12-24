@@ -255,6 +255,11 @@ class MainActivity : ComponentActivity() {
     private var cocheABorrar by mutableStateOf<Car?>(null)
     // Coche que se está editando (null si no hay edición en curso).
     private var cocheAEditar by mutableStateOf<Car?>(null)
+    // True si el coche a editar/borrar es la copia solo de este móvil
+    // (estando en un grupo, los personales no se mezclan con los del grupo).
+    private var cochePersonalEnGestion by mutableStateOf(false)
+    // Sube al tocar los coches personales para refrescar su lista.
+    private var versionPersonales by mutableStateOf(0)
     // Pregunta de compartir los coches personales con el grupo, si toca.
     private var preguntaCompartir by mutableStateOf<PreguntaCompartirCoches?>(null)
     // Pantalla visible (Inicio o una de las del menú) y menú hamburguesa.
@@ -1415,10 +1420,45 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Borrado de coche. En el grupo desaparece para todos (cualquiera puede
+     * Edición de la copia solo de este móvil (estando en un grupo): no
+     * toca el coche del grupo ni se comparte. Sirve, por ejemplo, para
+     * renombrar un duplicado antes de decidir cuál se queda.
+     */
+    private fun editarCochePersonal(coche: Car, nombre: String, marca: String, tipo: TipoVehiculo): Boolean {
+        val personales = CarStore.load(this)
+        if (personales.any { it.id != coche.id && it.nombre.equals(nombre, ignoreCase = true) }) {
+            mensaje = "Ya tienes un coche con ese nombre en este móvil."
+            return false
+        }
+        CarStore.update(this, coche.copy(nombre = nombre, marca = marca, tipo = tipo))
+        versionPersonales++
+        mensaje = "Coche $nombre actualizado en este móvil."
+        return true
+    }
+
+    /**
+     * Borrado de la copia solo de este móvil: el coche del grupo y los
+     * aparcamientos de los demás no se tocan. Es la forma de quitar el
+     * duplicado que sobra al unirse a un grupo con los mismos vehículos.
+     */
+    private fun borrarCochePersonal(coche: Car) {
+        CarStore.delete(this, coche.id)
+        if (vehiculoVinculadoId == coche.id) {
+            vehiculoVinculadoId = 0L
+            AutoGuardadoStore.setVehiculoVinculadoId(this, 0L)
+        }
+        versionPersonales++
+        mensaje = "Copia de este móvil eliminada. El vehículo del grupo sigue igual."
+    }
+
+    /** Borrado de coche. En el grupo desaparece para todos (cualquiera puede
      * borrar); las posiciones ya guardadas conservan nombre y marca.
      */
     private fun borrarCoche(coche: Car) {
+        if (vehiculoVinculadoId == coche.id) {
+            vehiculoVinculadoId = 0L
+            AutoGuardadoStore.setVehiculoVinculadoId(this, 0L)
+        }
         val membership = grupo
         if (membership == null) {
             coches = CarStore.delete(this, coche.id)
@@ -3054,6 +3094,18 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Editar vehículo", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Column {
+                        Text(
+                            when {
+                                cochePersonalEnGestion ->
+                                    "Solo cambia la copia de este móvil; el " +
+                                        "vehículo del grupo no se toca."
+                                grupo != null ->
+                                    "El cambio se comparte con todo el grupo."
+                                else -> "Tu aparcamiento e historial se conservan."
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(12.dp))
                         SelectorTipoVehiculo(tipoEditar) { tipoEditar = it }
                         Spacer(Modifier.height(12.dp))
                         OutlinedTextField(
@@ -3077,7 +3129,13 @@ class MainActivity : ComponentActivity() {
                     TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         if (nombreEditar.isBlank()) {
                             mensaje = "El nombre del coche es obligatorio."
-                        } else if (editarCoche(coche, nombreEditar.trim(), marcaEditar.trim(), tipoEditar)) {
+                        } else if (
+                            if (cochePersonalEnGestion) {
+                                editarCochePersonal(coche, nombreEditar.trim(), marcaEditar.trim(), tipoEditar)
+                            } else {
+                                editarCoche(coche, nombreEditar.trim(), marcaEditar.trim(), tipoEditar)
+                            }
+                        ) {
                             cocheAEditar = null
                         }
                     }) { Text("Guardar") }
@@ -3097,28 +3155,40 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { cocheABorrar = null },
                 icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                title = { Text("Borrar vehículo", style = MaterialTheme.typography.titleMedium) },
+                title = { Text("Eliminar vehículo", style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Text(
-                        if (grupo == null) {
-                            "¿Seguro que quieres borrar el coche " +
-                                "${textoCoche(coche.nombre, coche.marca)}? " +
-                                "Las posiciones ya guardadas con este coche " +
-                                "conservarán su nombre."
-                        } else {
-                            "¿Seguro que quieres borrar el coche " +
-                                "${textoCoche(coche.nombre, coche.marca)}? " +
-                                "Este coche desaparecerá para todo el grupo. " +
-                                "Las posiciones ya guardadas con este coche " +
-                                "conservarán su nombre."
+                        when {
+                            cochePersonalEnGestion ->
+                                "¿Eliminar la copia de " +
+                                    "${textoCoche(coche.nombre, coche.marca)} " +
+                                    "de este móvil? El vehículo del grupo y " +
+                                    "los aparcamientos de los demás no se " +
+                                    "tocan. Tu aparcamiento e historial " +
+                                    "conservan su nombre."
+                            grupo == null ->
+                                "¿Seguro que quieres eliminar el vehículo " +
+                                    "${textoCoche(coche.nombre, coche.marca)}? " +
+                                    "Tu aparcamiento activo y tu historial " +
+                                    "conservarán su nombre."
+                            else ->
+                                "¿Seguro que quieres eliminar el vehículo " +
+                                    "${textoCoche(coche.nombre, coche.marca)}? " +
+                                    "Desaparecerá para todo el grupo. Los " +
+                                    "aparcamientos ya guardados con él " +
+                                    "conservarán su nombre."
                         }
                     )
                 },
                 confirmButton = {
                     TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = {
                         cocheABorrar = null
-                        borrarCoche(coche)
-                    }) { Text("Sí, borrar") }
+                        if (cochePersonalEnGestion) {
+                            borrarCochePersonal(coche)
+                        } else {
+                            borrarCoche(coche)
+                        }
+                    }) { Text("Sí, eliminar") }
                 },
                 dismissButton = {
                     TextButton(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), onClick = { cocheABorrar = null }) {
@@ -3649,9 +3719,138 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Tarjeta de un vehículo con sus acciones de gestión visibles:
+     * «Editar» y «Eliminar» con texto, que caben enteros.
+     */
+    @Composable
+    private fun TarjetaVehiculoGestion(
+        coche: Car,
+        aviso: String?,
+        onEditar: () -> Unit,
+        onEliminar: () -> Unit
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Avatar del coche: círculo con el icono de su tipo.
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            iconoVehiculo(coche.tipo),
+                            contentDescription = coche.tipo.etiqueta,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            coche.nombre,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val detalle = listOf(
+                            coche.tipo.etiqueta,
+                            coche.marca
+                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                        Text(
+                            detalle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (coche.creadoPor.isNotBlank()) {
+                            Text(
+                                "Añadido por ${coche.creadoPor}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (coche.pendiente) {
+                            Text(
+                                "Pendiente de subir al grupo",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+                if (aviso != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        aviso,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        onClick = onEditar,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Editar", maxLines = 1)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        onClick = onEliminar,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Eliminar", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+
     /** Gestión de coches: lista con edición y borrado, y alta de coches nuevos. */
     @Composable
     private fun ContenidoCoches(padding: PaddingValues) {
+        // Copias solo de este móvil: estando en un grupo no se mezclan con
+        // los vehículos del grupo, pero se pueden gestionar (y quitar el
+        // duplicado que sobre) desde aquí.
+        val personales = remember(versionPersonales, grupo?.code) {
+            if (grupo == null) emptyList() else CarStore.load(this)
+        }
+        val nombresGrupo = coches.map { it.nombre.trim().lowercase() }.toSet()
+        val nombresPersonales = personales.map { it.nombre.trim().lowercase() }.toSet()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -3665,10 +3864,12 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.height(4.dp))
             Text(
                 if (grupo == null) {
-                    "Estos coches están solo en este móvil."
+                    "Estos vehículos están solo en este móvil. En cada uno " +
+                        "puedes pulsar Editar o Eliminar."
                 } else {
-                    "Estos coches son del grupo: los ve todo el grupo y " +
-                        "los cambios se comparten."
+                    "Estos vehículos son del grupo: los ve todo el grupo y " +
+                        "los cambios se comparten. En cada uno puedes " +
+                        "pulsar Editar o Eliminar."
                 },
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -3682,78 +3883,67 @@ class MainActivity : ComponentActivity() {
                 )
             } else {
                 for (coche in coches) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp),
-                        shape = RoundedCornerShape(24.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Avatar del coche: círculo con su inicial.
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    iconoVehiculo(coche.tipo),
-                                    contentDescription = coche.tipo.etiqueta,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    coche.nombre,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (coche.marca.isNotBlank()) {
-                                    Text(
-                                        coche.marca,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                                if (grupo != null && coche.creadoPor.isNotBlank()) {
-                                    Text(
-                                        "Añadido por ${coche.creadoPor}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                if (coche.pendiente) {
-                                    Text(
-                                        "Pendiente de subir al grupo",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                            IconButton(onClick = { cocheAEditar = coche }) {
-                                Icon(
-                                    Icons.Filled.Edit,
-                                    contentDescription = "Editar vehículo"
-                                )
-                            }
-                            IconButton(onClick = { cocheABorrar = coche }) {
-                                Icon(
-                                    Icons.Filled.Delete,
-                                    contentDescription = "Borrar vehículo",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        }
+                    val duplicadoEnLista = coches.any {
+                        it.id != coche.id &&
+                            it.nombre.trim().equals(coche.nombre.trim(), ignoreCase = true)
                     }
+                    TarjetaVehiculoGestion(
+                        coche = coche,
+                        aviso = when {
+                            duplicadoEnLista ->
+                                "Parece duplicado: hay otro vehículo con " +
+                                    "este nombre. Puedes eliminar el que sobre."
+                            grupo != null &&
+                                coche.nombre.trim().lowercase() in nombresPersonales ->
+                                "También tienes una copia solo en este " +
+                                    "móvil con este nombre (abajo)."
+                            else -> null
+                        },
+                        onEditar = {
+                            cochePersonalEnGestion = false
+                            cocheAEditar = coche
+                        },
+                        onEliminar = {
+                            cochePersonalEnGestion = false
+                            cocheABorrar = coche
+                        }
+                    )
+                }
+            }
+            if (grupo != null && personales.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                TituloSeccion(IconoCoche, "Solo en este móvil")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Vehículos que diste de alta antes de unirte al grupo. " +
+                        "No los ve el grupo. Si alguno ya está en el grupo, " +
+                        "elimina esta copia para que no salga doble.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(8.dp))
+                for (coche in personales) {
+                    TarjetaVehiculoGestion(
+                        coche = coche.copy(creadoPor = "", pendiente = false),
+                        aviso = if (coche.nombre.trim().lowercase() in nombresGrupo) {
+                            "Parece duplicado del grupo: ya hay un vehículo " +
+                                "con este nombre en el grupo. Puedes " +
+                                "eliminar esta copia."
+                        } else {
+                            null
+                        },
+                        onEditar = {
+                            cochePersonalEnGestion = true
+                            cocheAEditar = coche
+                        },
+                        onEliminar = {
+                            cochePersonalEnGestion = true
+                            cocheABorrar = coche
+                        }
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), 
+            Button(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 onClick = { dialogoCoches = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 shape = RoundedCornerShape(50)
@@ -3764,9 +3954,9 @@ class MainActivity : ComponentActivity() {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Al guardar dónde aparcas tendrás que elegir uno de estos coches. " +
-                    "Si borras un coche, las posiciones ya guardadas con él " +
-                    "conservarán su nombre.",
+                "Al guardar dónde aparcas tendrás que elegir uno de estos " +
+                    "vehículos. Si eliminas uno, tu aparcamiento activo y " +
+                    "tu historial conservarán su nombre.",
                 style = MaterialTheme.typography.bodyMedium
             )
         }
@@ -4338,7 +4528,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.4.6",
+                            "¿Dónde he aparcado? 2.4.7",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
