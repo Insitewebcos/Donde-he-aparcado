@@ -102,6 +102,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -202,23 +204,41 @@ class MainActivity : ComponentActivity() {
     // Vehículo elegido en Inicio (id de su aparcamiento activo; 0 = el más reciente).
     private var seleccionadoId by mutableStateOf(0L)
     private var buscando by mutableStateOf(false)
-    // Notificaciones de la app: se ven en la campana de la cabecera, nunca
-    // en medio de la pantalla. Asignar «mensaje» añade una notificación.
+    // Campana de la cabecera: SOLO fallos/errores, actualizaciones
+    // pendientes y avisos del sistema (recordatorios, guardado
+    // automático). Las acciones normales del usuario no se guardan
+    // aquí ni suman contador: su confirmación es un mensaje efímero
+    // en pantalla (snackbar), asignando «mensaje».
     private var notificaciones by mutableStateOf<List<String>>(emptyList())
     private var notificacionesLeidas by mutableStateOf(0)
     private var dialogoNotificaciones by mutableStateOf(false)
+    // Mensaje efímero (id único para poder repetir el mismo texto).
+    private var avisoEfimero by mutableStateOf<Pair<Long, String>?>(null)
     private var mensaje: String?
-        get() = notificaciones.firstOrNull()
+        get() = avisoEfimero?.second
         set(valor) {
-            if (!valor.isNullOrBlank() && notificaciones.firstOrNull() != valor) {
-                // Al recortar a 30, las leídas se desplazan igual para que
-                // el contador de no leídas no se congele.
-                if (notificaciones.size >= 30) {
-                    notificacionesLeidas = (notificacionesLeidas - 1).coerceAtLeast(0)
-                }
-                notificaciones = (listOf(valor) + notificaciones).take(30)
+            if (!valor.isNullOrBlank()) {
+                avisoEfimero = System.nanoTime() to valor
             }
         }
+
+    /**
+     * Notificación de verdad para la campana (fallo, actualización o
+     * aviso del sistema): se guarda, suma al contador y además se
+     * muestra en el momento como mensaje efímero. Sin duplicados:
+     * si el mismo texto ya está en la lista no se repite (p. ej. el
+     * refresco del grupo fallando cada 30 s).
+     */
+    private fun notificar(texto: String) {
+        mensaje = texto
+        if (texto.isBlank() || texto in notificaciones) return
+        // Al recortar a 30, las leídas se desplazan igual para que
+        // el contador de no leídas no se congele.
+        if (notificaciones.size >= 30) {
+            notificacionesLeidas = (notificacionesLeidas - 1).coerceAtLeast(0)
+        }
+        notificaciones = (listOf(texto) + notificaciones).take(30)
+    }
     private var dialogoGuardar by mutableStateOf(false)
     private var dialogoBorrarActual by mutableStateOf(false)
     // Editar/eliminar el aviso de zona del aparcamiento seleccionado.
@@ -283,8 +303,10 @@ class MainActivity : ComponentActivity() {
         ) {
             guardarAparcamiento()
         } else {
-            mensaje = "Sin permiso de ubicación no puedo guardar dónde aparcas. " +
-                "Actívalo en Ajustes → Permisos si cambias de idea."
+            notificar(
+                "Sin permiso de ubicación no puedo guardar dónde aparcas. " +
+                    "Actívalo en Ajustes → Permisos si cambias de idea."
+            )
         }
     }
 
@@ -450,9 +472,11 @@ class MainActivity : ComponentActivity() {
         }
         if (!concedido) {
             limitePendientePermiso = 0L
-            mensaje = "Sin permiso de notificaciones no te podré avisar " +
-                "antes de que acabe la zona azul/verde/naranja. El aparcamiento " +
-                "queda guardado igual."
+            notificar(
+                "Sin permiso de notificaciones no te podré avisar " +
+                    "antes de que acabe la zona azul/verde/naranja. El aparcamiento " +
+                    "queda guardado igual."
+            )
         }
     }
 
@@ -555,18 +579,20 @@ class MainActivity : ComponentActivity() {
         val idTag = tag?.id?.joinToString("") { "%02X".format(it) } ?: ""
         val registrada = AutoGuardadoStore.nfcEtiqueta(this)
         if (registrada.isBlank() || idTag != registrada) {
-            mensaje = "Esa no es la pegatina NFC configurada. No se ha guardado nada."
+            notificar("Esa no es la pegatina NFC configurada. No se ha guardado nada.")
             return
         }
         pantalla = Pantalla.INICIO
         AutoGuardadoStore.guardarAutomatico(this, OrigenGuardado.NFC) { guardado ->
             runOnUiThread {
                 spots = SpotStore.load(this)
-                mensaje = if (guardado) {
-                    "Posición guardada con la pegatina NFC."
-                } else {
-                    "No se ha guardado: ya hay un aparcamiento de mayor prioridad."
-                }
+                notificar(
+                    if (guardado) {
+                        "Posición guardada con la pegatina NFC."
+                    } else {
+                        "No se ha guardado: ya hay un aparcamiento de mayor prioridad."
+                    }
+                )
             }
         }
     }
@@ -800,8 +826,10 @@ class MainActivity : ComponentActivity() {
         mensaje = null
         obtenerUbicacionUnaVez { ubicacion ->
             if (ubicacion == null) {
-                mensaje = "No he podido obtener tu posición. Comprueba que el GPS " +
-                    "está activado e inténtalo de nuevo al aire libre."
+                notificar(
+                    "No he podido obtener tu posición. Comprueba que el GPS " +
+                        "está activado e inténtalo de nuevo al aire libre."
+                )
             } else {
                 ubicacionPendiente = ubicacion
                 dialogoGuardar = true
@@ -1100,9 +1128,11 @@ class MainActivity : ComponentActivity() {
                 val serverId = subido.getOrNull() ?: 0L
                 if (subido.isFailure || serverId <= 0L) {
                     runOnUiThread {
-                        mensaje = "Aparcamiento guardado en este móvil, pero no se pudo " +
-                            "subir al grupo. Revisa la conexión y vuelve a guardarlo " +
-                            "o pulsa «Actualizar» en el grupo."
+                        notificar(
+                            "Aparcamiento guardado en este móvil, pero no se pudo " +
+                                "subir al grupo. Revisa la conexión y vuelve a guardarlo " +
+                                "o pulsa «Actualizar» en el grupo."
+                        )
                     }
                 } else {
                     // La foto se sube después, referenciando el spot del servidor.
@@ -1114,8 +1144,10 @@ class MainActivity : ComponentActivity() {
                     }
                     if (!fotoOk) {
                         runOnUiThread {
-                            mensaje = "Aparcamiento subido al grupo, pero la foto no se " +
-                                "pudo subir. Se reintentará al actualizar el grupo."
+                            notificar(
+                                "Aparcamiento subido al grupo, pero la foto no se " +
+                                    "pudo subir. Se reintentará al actualizar el grupo."
+                            )
                         }
                     }
                 }
@@ -1313,8 +1345,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     .onFailure {
-                        mensaje = "No se pudieron cargar los aparcamientos del " +
-                            "grupo. Tus aparcamientos locales siguen intactos."
+                        notificar(
+                            "No se pudieron cargar los aparcamientos del " +
+                                "grupo. Tus aparcamientos locales siguen intactos."
+                        )
                     }
             }
           }
@@ -1691,8 +1725,10 @@ class MainActivity : ComponentActivity() {
                         sincronizarCochesGrupo()
                     }
                     .onFailure {
-                        mensaje = "No se pudo crear el grupo. Comprueba la conexión " +
-                            "e inténtalo de nuevo; la app sigue funcionando en local."
+                        notificar(
+                            "No se pudo crear el grupo. Comprueba la conexión " +
+                                "e inténtalo de nuevo; la app sigue funcionando en local."
+                        )
                     }
             }
         }.start()
@@ -1755,8 +1791,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     .onFailure {
-                        mensaje = "No se pudo comprobar el código del grupo. Comprueba " +
-                            "la conexión e inténtalo de nuevo."
+                        notificar(
+                            "No se pudo comprobar el código del grupo. Comprueba " +
+                                "la conexión e inténtalo de nuevo."
+                        )
                     }
             }
         }.start()
@@ -1881,8 +1919,16 @@ class MainActivity : ComponentActivity() {
         }
         val actual = spotSeleccionado()
         val activos = aparcamientosActivos()
+        // Mensajes efímeros de confirmación (no van a la campana).
+        val snackbarHostState = remember { SnackbarHostState() }
+        LaunchedEffect(avisoEfimero) {
+            avisoEfimero?.let { (_, texto) ->
+                snackbarHostState.showSnackbar(texto)
+            }
+        }
 
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = {
@@ -2608,7 +2654,11 @@ class MainActivity : ComponentActivity() {
                             .verticalScroll(rememberScrollState())
                     ) {
                         if (notificaciones.isEmpty()) {
-                            Text("No tienes notificaciones.")
+                            Text(
+                                "No tienes notificaciones. Aquí solo " +
+                                    "verás fallos, actualizaciones pendientes " +
+                                    "y avisos del sistema."
+                            )
                         } else {
                             for ((indice, notificacion) in notificaciones.withIndex()) {
                                 Row(
@@ -4509,7 +4559,14 @@ class MainActivity : ComponentActivity() {
             }
 
             Spacer(Modifier.height(16.dp))
-            TarjetaActualizaciones()
+            TarjetaActualizaciones(
+                onActualizacionDisponible = {
+                    notificar(
+                        "Hay una actualización disponible. " +
+                            "Puedes bajarla en Ajustes → Actualizaciones."
+                    )
+                }
+            )
 
             Spacer(Modifier.height(16.dp))
             Card(
@@ -4528,7 +4585,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "¿Dónde he aparcado? 2.4.7",
+                            "¿Dónde he aparcado? 2.4.8",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer

@@ -52,7 +52,7 @@ private enum class EstadoActualizacion {
  * instalarla. Fuera de Play (debug/emulador) avisa sin fallar.
  */
 @Composable
-fun TarjetaActualizaciones() {
+fun TarjetaActualizaciones(onActualizacionDisponible: () -> Unit = {}) {
     val context = LocalContext.current
     val gestor = remember { AppUpdateManagerFactory.create(context) }
     var estado by remember { mutableStateOf(EstadoActualizacion.COMPROBANDO) }
@@ -80,6 +80,13 @@ fun TarjetaActualizaciones() {
                     datos.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE ->
                         EstadoActualizacion.DISPONIBLE
                     else -> EstadoActualizacion.AL_DIA
+                }
+                // Actualización pendiente: aviso en la campana (sin
+                // duplicados; lo garantiza quien lo guarda).
+                if (estado == EstadoActualizacion.DISPONIBLE ||
+                    estado == EstadoActualizacion.DESCARGADA
+                ) {
+                    onActualizacionDisponible()
                 }
             }
             .addOnFailureListener { estado = EstadoActualizacion.ERROR }
